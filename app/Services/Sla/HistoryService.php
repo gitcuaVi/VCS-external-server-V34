@@ -3,6 +3,7 @@
 namespace App\Services\Sla;
 
 use App\Models\FreshdeskGroup;
+use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketDueDateChange;
 use App\Models\TicketHistory;
@@ -55,7 +56,8 @@ class HistoryService
 
             return [
                 'stage' => $stage->priority_stage_number,
-                'type_priority' => ($ticket->ticket_type ?? 'Ticket') . ' - ' . $stage->priority,
+                // A ticket without a Freshdesk Type is timed with the default policy type.
+                'type_priority' => SlaPolicy::effectiveTicketType($ticket->ticket_type) . ' - ' . $stage->priority,
                 'sla_priority' => $metric ? ($metric->sla_goal_seconds / 3600) . 'h' : '---',
                 'used_total' => $metric ? $this->formatDuration((int) ($metric->used_at_checkpoint_seconds ?? $metric->used_before_seconds)) : '---',
                 'extra_time' => $metric && $metric->extra_time_granted_seconds > 0
