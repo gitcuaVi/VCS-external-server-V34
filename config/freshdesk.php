@@ -170,12 +170,25 @@ return [
     |--------------------------------------------------------------------------
     | Reopen Threshold (minutes)
     |--------------------------------------------------------------------------
-    | Ngưỡng thời gian (phút) kể từ khi đóng ticket.
+    | Ngưỡng thời gian (phút) kể từ khi đóng ticket (BRD BR-REO-02: 7 ngày).
     | <= ngưỡng: Reopen ticket cũ. > ngưỡng: Tạo ticket mới.
-    | Cấu hình thử nghiệm: 1440 phút (1 ngày).
+    | UAT có thể đặt số phút nhỏ để test nhanh.
     */
 
-    'reopen_threshold_minutes' => (int) env('FRESHDESK_REOPEN_THRESHOLD', 1440),
+    'reopen_threshold_minutes' => (int) env('FRESHDESK_REOPEN_THRESHOLD', 10080),
+
+    /*
+    | Release 2 – Reopen Lifecycle (BRD BR-REO-01/02, V.7, V.8).
+    | Off: requester replies are only written to the timeline (Release 1).
+    */
+    'reopen_lifecycle_enabled' => filter_var(
+        env('REOPEN_LIFECYCLE_ENABLED', false),
+        FILTER_VALIDATE_BOOL
+    ),
+
+    // Group for reopened and follow-up tickets. Empty = the active group
+    // marked is_default_assignment (L1 default) in freshdesk_groups.
+    'reopen_group_id' => env('FRESHDESK_REOPEN_GROUP_ID'),
 
     /*
     |--------------------------------------------------------------------------
@@ -190,5 +203,20 @@ return [
     // Other events of an unknown ticket wait (spool retry) this many hours for
     // ticket_created, then are ignored as pre-go-live tickets.
     'untracked_event_grace_hours' => (int) env('FRESHDESK_UNTRACKED_EVENT_GRACE_HOURS', 2),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Release 2 – Priority Extra Time (BRD BR-PRI-03)
+    |--------------------------------------------------------------------------
+    | Off: Release 1 behaviour. Freshdesk recalculates due_by when Priority
+    | changes and the server follows it; the stage calculation is stored only.
+    | On: the server computes SLA / Due Date per BR-PRI-03, keeps Layer budgets
+    | as the BRD requires, pushes due_by / fr_due_by to Freshdesk and does not
+    | let Freshdesk's own recalculation overwrite them.
+    */
+    'priority_extra_time_enabled' => filter_var(
+        env('PRIORITY_EXTRA_TIME_ENABLED', false),
+        FILTER_VALIDATE_BOOL
+    ),
 
 ];

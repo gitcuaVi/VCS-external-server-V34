@@ -197,11 +197,23 @@ class TimerService
         }
 
         $ttrMetric = $ticket->getOrCreateTtrMetric();
+        $timers = $ticket->groupMetrics()->get();
+        $storedLayerBudgets = $timers
+            ->whereNull('group_id')
+            ->mapWithKeys(fn (TicketGroupMetric $timer): array => [
+                $timer->layer => max(0, (int) $timer->total_seconds),
+            ]);
+
         // BRD Rule 2.3: once Change Due Date switches the ticket to due-driven,
         // status/group events may update usage but must not restore budgets from
         // the current priority policy. Explicit overrides are reserved for the
         // Change Due Date calculation itself (for example, its L4 extension).
-        $preserveDueDrivenBudgets = $ttrMetric->processing_mode === 'due-driven';
+        // Release 2 (BR-PRI-03): once a ticket got extra time the server owns
+        // its deadline and a Priority change decides the Layer budgets itself
+        // (kept, or reset via overrides), so its stored budgets are kept too.
+        $preserveDueDrivenBudgets = $ttrMetric->processing_mode === 'due-driven'
+            || ($storedLayerBudgets->sum() > 0
+                && PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket));
         $layerConfig = $preserveDueDrivenBudgets
             ? null
             : SlaPolicy::getPolicy((string) $ticket->ticket_type, (string) $ticket->priority);
@@ -209,13 +221,6 @@ class TimerService
         if (! $preserveDueDrivenBudgets && ! $layerConfig) {
             return;
         }
-
-        $timers = $ticket->groupMetrics()->get();
-        $storedLayerBudgets = $timers
-            ->whereNull('group_id')
-            ->mapWithKeys(fn (TicketGroupMetric $timer): array => [
-                $timer->layer => max(0, (int) $timer->total_seconds),
-            ]);
 
         foreach ($timers as $timer) {
             if (! in_array($timer->layer, self::TRACKED_GROUP_LAYERS, true)) {

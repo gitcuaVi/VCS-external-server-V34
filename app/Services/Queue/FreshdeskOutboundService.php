@@ -12,6 +12,12 @@ class FreshdeskOutboundService
 {
     public const SYNC_SLA = 'sync_sla';
 
+    /** Pushes the server Due Date (due_by / fr_due_by) after a Priority change (Release 2). */
+    public const SYNC_PRIORITY_DUE = 'sync_priority_due';
+
+    /** Operations that always push the latest DB state: only the newest per ticket matters. */
+    private const LATEST_STATE_OPERATIONS = [self::SYNC_SLA, self::SYNC_PRIORITY_DUE];
+
     public function enqueueForEvent(
         TicketEvent $event,
         string $operationType,
@@ -77,8 +83,9 @@ class FreshdeskOutboundService
                 ]
             );
 
-            if ($operationType === self::SYNC_SLA && $operation->wasRecentlyCreated) {
-                $this->supersedePendingSlaSyncs($ticketId, $operation->operation_id);
+            if (in_array($operationType, self::LATEST_STATE_OPERATIONS, true)
+                && $operation->wasRecentlyCreated) {
+                $this->supersedePending($ticketId, $operationType, $operation->operation_id);
             }
 
             return $operation;
@@ -95,9 +102,14 @@ class FreshdeskOutboundService
      */
     public function supersedePendingSlaSyncs(int $ticketId, string $keepOperationId): int
     {
+        return $this->supersedePending($ticketId, self::SYNC_SLA, $keepOperationId);
+    }
+
+    private function supersedePending(int $ticketId, string $operationType, string $keepOperationId): int
+    {
         return FreshdeskOutboundOperation::query()
             ->where('ticket_id', $ticketId)
-            ->where('operation_type', self::SYNC_SLA)
+            ->where('operation_type', $operationType)
             ->whereIn('state', ['ready', 'dispatched', 'failed'])
             ->where('operation_id', '!=', $keepOperationId)
             ->update([

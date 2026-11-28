@@ -8,6 +8,7 @@ use App\Models\TicketEvent;
 use App\Models\TicketSlaStage;
 use App\Models\TicketSlaStageMetric;
 use App\Services\FreshdeskApiService;
+use App\Services\Queue\FreshdeskOutboundService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
@@ -96,6 +97,17 @@ class PriorityChangedHandler
 
         if ($processingMode === 'due-driven') {
             $this->storeDueDrivenMetrics($stage, $ticket, $policy);
+        } elseif (self::serverOwnsPriorityDeadline()) {
+            $this->applyServerOwnedPriorityChange(
+                $stage,
+                $ticket,
+                $checkpointedStage,
+                $policy,
+                $this->priorityDirection($oldPriority, $newPriority),
+                $changedAt,
+                $this->isWithinInitialPriorityWindow($ticket, $changedAt),
+                $event
+            );
         } else {
             $isInitialPriorityAdjustment = $this->isWithinInitialPriorityWindow(
                 $ticket,
@@ -238,6 +250,32 @@ class PriorityChangedHandler
             'priority' => $newPriority,
         ]);
 
+        if (self::serverOwnsPriorityDeadline()) {
+            // Release 2: rebuild with the BRD calculation, from the previous stage.
+            foreach (['ttr' => [$policy->total_seconds, $ttr], 'rt' => [$policy->rt_seconds, $rt]] as $type => [$goal, $live]) {
+                if ($type === 'rt' && ($rt->hasFirstResponse()
+                    || in_array($rt->status, ['ended_replied', 'ended_closed_no_reply'], true))) {
+                    continue;
+                }
+                $previousMetric = $previousStage?->metrics->firstWhere('metric_type', $type);
+                $liveDue = $type === 'ttr' ? $live->latest_due_date_ttr : $live->latest_due_date_rt;
+                $this->storeServerOwnedMetric(
+                    $stage,
+                    $previousStage,
+                    $type,
+                    (int) $goal,
+                    (int) $live->used_seconds,
+                    (int) ($previousMetric?->effective_sla_seconds ?: $live->total_seconds),
+                    $liveDue ? Carbon::parse($liveDue) : null,
+                    $direction,
+                    $changedAt,
+                    $isInitialPriorityAdjustment
+                );
+            }
+
+            return $stage->fresh('metrics');
+        }
+
         $this->storeCalculatedMetric(
             $stage,
             $ticket,
@@ -291,6 +329,212 @@ class PriorityChangedHandler
         ]);
 
         return $stage->fresh('metrics');
+    }
+
+    /**
+     * Release 2 switch: the server, not Freshdesk, decides the Due Date of a
+     * priority-driven ticket after a Priority change (BR-PRI-03).
+     */
+    public static function serverOwnsPriorityDeadline(): bool
+    {
+        return (bool) config('freshdesk.priority_extra_time_enabled');
+    }
+
+    /**
+     * A ticket becomes server-owned once a priority change actually granted it
+     * extra time (UC-1): its Due Date was pushed to Freshdesk, which then stops
+     * recalculating it. Until then Freshdesk keeps deciding the Due Date, as in
+     * Release 1. Stages stored by the Release 1 calculation never count.
+     */
+    public static function ticketHasServerOwnedDeadline(Ticket $ticket): bool
+    {
+        if (! self::serverOwnsPriorityDeadline()) {
+            return false;
+        }
+
+        return TicketSlaStageMetric::query()
+            ->where('extra_time_granted_seconds', '>', 0)
+            ->where('eligibility_status', PriorityStageCalculator::ELIGIBILITY_GRANTED)
+            ->whereHas('stage', fn ($query) => $query
+                ->where('ticket_id', $ticket->ticket_id)
+                ->where('trigger_type', 'priority_change')
+                ->where('processing_mode', 'priority-driven'))
+            ->exists();
+    }
+
+    /**
+     * Push the server Due Date to Freshdesk. The operation reads the latest DB
+     * value when it runs, so only the newest one per ticket is kept.
+     */
+    public function enqueuePriorityDuePush(int $ticketId, string $reason, string $sourceKey): void
+    {
+        app(FreshdeskOutboundService::class)->enqueueCommand(
+            $ticketId,
+            FreshdeskOutboundService::SYNC_PRIORITY_DUE,
+            "priority-due:{$ticketId}:{$sourceKey}",
+            ['reason' => $reason]
+        );
+    }
+
+    /**
+     * BRD V.4 steps 2-5 for a priority-driven ticket: decide the scenario
+     * (UC-1..UC-4) per metric, store the stage, apply SLA and Due Date to the
+     * live metrics, set Layer budgets and push the Due Date to Freshdesk.
+     */
+    private function applyServerOwnedPriorityChange(
+        TicketSlaStage $stage,
+        Ticket $ticket,
+        ?TicketSlaStage $previousStage,
+        SlaPolicy $policy,
+        string $direction,
+        Carbon $changedAt,
+        bool $isInitial,
+        TicketEvent $event
+    ): void {
+        $ttr = $ticket->getOrCreateTtrMetric();
+        $rt = $ticket->getOrCreateFirstResponseMetric();
+
+        $ttrResult = $this->storeServerOwnedMetric(
+            $stage,
+            $previousStage,
+            'ttr',
+            (int) $policy->total_seconds,
+            (int) $ttr->used_seconds,
+            (int) $ttr->total_seconds,
+            $ttr->latest_due_date_ttr ? Carbon::parse($ttr->latest_due_date_ttr) : null,
+            $direction,
+            $changedAt,
+            $isInitial
+        );
+        $rtResult = null;
+        if ($rt->hasFirstResponse() || in_array($rt->status, ['ended_replied', 'ended_closed_no_reply'], true)) {
+            // BR-STA-03: a finished first response is never recalculated.
+            TicketSlaStageMetric::create([
+                'ticket_sla_stage_id' => $stage->id,
+                'metric_type' => 'rt',
+                'sla_goal_seconds' => (int) $policy->rt_seconds,
+                'used_before_seconds' => (int) $rt->used_seconds,
+                'effective_sla_seconds' => 0,
+                'extra_time_granted_seconds' => 0,
+                'eligibility_status' => 'not_applicable',
+                'old_due_at' => $rt->latest_due_date_rt,
+                'standard_due_at' => $rt->latest_due_date_rt,
+                'adjusted_due_at' => $rt->latest_due_date_rt,
+                'metric_result' => 'not_applicable',
+                'result_reason' => 'first_response_already_completed',
+            ]);
+        } else {
+            // CAL-STAGE-DUE: RT uses its own goal, never the TTR SLA.
+            $rtResult = $this->storeServerOwnedMetric(
+                $stage,
+                $previousStage,
+                'rt',
+                (int) $policy->rt_seconds,
+                (int) $rt->used_seconds,
+                (int) $rt->total_seconds,
+                $rt->latest_due_date_rt ? Carbon::parse($rt->latest_due_date_rt) : null,
+                $direction,
+                $changedAt,
+                $isInitial
+            );
+        }
+
+        // No extra time on a ticket Freshdesk still manages: Release 1 flow.
+        // Freshdesk recalculates due_by and the server follows its webhook.
+        if (! self::ticketHasServerOwnedDeadline($ticket)) {
+            Log::info('PriorityChangedHandler: no extra time, Freshdesk keeps the Due Date', [
+                'ticket_id' => $ticket->ticket_id,
+                'event_id' => $event->id,
+                'scenario' => $ttrResult['scenario'],
+            ]);
+
+            return;
+        }
+
+        $ttr->total_seconds = $ttrResult['effective_sla'];
+        $ttr->latest_due_date_ttr = $ttrResult['due_at'];
+        $ttr->save();
+
+        if ($rtResult) {
+            $rt->total_seconds = $rtResult['effective_sla'];
+            $rt->latest_due_date_rt = $rtResult['due_at'];
+            $rt->save();
+        }
+
+        // BR-PRI-03 note: Layer budgets follow the new priority only for a
+        // downgrade whose previous stage passed (and the initial priority).
+        if ($ttrResult['reset_layer_budgets']) {
+            app(TimerService::class)->recalculateGroupMetrics(
+                $ticket,
+                [
+                    'L1' => (int) $policy->l1_seconds,
+                    'L2' => (int) $policy->l2_seconds,
+                    'L3' => (int) $policy->l3_seconds,
+                    'L4' => (int) $policy->l4_seconds,
+                ],
+                $changedAt
+            );
+        }
+
+        $this->enqueuePriorityDuePush($ticket->ticket_id, 'priority_changed', "event-{$event->id}");
+
+        Log::info('PriorityChangedHandler: server-owned priority SLA applied', [
+            'ticket_id' => $ticket->ticket_id,
+            'event_id' => $event->id,
+            'scenario' => $ttrResult['scenario'],
+            'extra_time_seconds' => $ttrResult['extra_time'],
+            'effective_sla_seconds' => $ttrResult['effective_sla'],
+            'due_at' => $ttrResult['due_at']->toIso8601String(),
+            'layer_budgets_reset' => $ttrResult['reset_layer_budgets'],
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed> PriorityStageCalculator result
+     */
+    private function storeServerOwnedMetric(
+        TicketSlaStage $stage,
+        ?TicketSlaStage $previousStage,
+        string $metricType,
+        int $newGoal,
+        int $usedNow,
+        int $previousEffective,
+        ?Carbon $previousDue,
+        string $direction,
+        Carbon $changedAt,
+        bool $isInitial
+    ): array {
+        // BRD V.4 step 2: the stage just checkpointed decides Pass/Fail.
+        $previousMetric = $previousStage?->metrics->firstWhere('metric_type', $metricType);
+        $previousFailed = $previousMetric?->metric_result === 'fail';
+
+        $result = app(PriorityStageCalculator::class)->calculate(
+            $direction,
+            $isInitial,
+            $newGoal,
+            $usedNow,
+            $previousEffective,
+            $previousFailed,
+            $previousDue,
+            $changedAt
+        );
+
+        TicketSlaStageMetric::create([
+            'ticket_sla_stage_id' => $stage->id,
+            'metric_type' => $metricType,
+            'sla_goal_seconds' => $newGoal,
+            'used_before_seconds' => max(0, $usedNow),
+            'effective_sla_seconds' => $result['effective_sla'],
+            'extra_time_granted_seconds' => $result['extra_time'],
+            'eligibility_status' => $result['eligibility'],
+            'old_due_at' => $previousDue,
+            'standard_due_at' => $result['standard_due_at'],
+            'adjusted_due_at' => $result['due_at'],
+            'metric_result' => 'pending',
+            'result_reason' => $result['scenario'].':'.$result['reason'],
+        ]);
+
+        return $result;
     }
 
     private function storeCalculatedMetric(

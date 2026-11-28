@@ -118,6 +118,10 @@ class DueDateChangedHandler
             return;
         }
 
+        if ($this->keepServerOwnedPriorityDeadline($ticket, $changes, $ttrMetric, $event, $newDue, $hasTicketTypeChange)) {
+            return;
+        }
+
         $newFrDueRaw = $ticketData['fr_due_by']
             ?? ($ticketData['frDueBy'] ?? null)
             ?? (collect($changes)->firstWhere('field', 'fr_due_by')['new_value'] ?? null)
@@ -246,6 +250,69 @@ class DueDateChangedHandler
             'original_due' => $ttrMetric->original_due_date_ttr,
             'new_due' => $newDue->toIso8601String(),
         ]);
+    }
+
+    /**
+     * Release 2 (BR-PRI-03): after a Priority change the server owns the Due
+     * Date of a priority-driven ticket. Freshdesk still recalculates due_by from
+     * its own SLA policy and sends it back; that value must not overwrite the
+     * server one. The server value is pushed again instead.
+     *
+     * The echo of the server's own push carries the same due_by and is already
+     * dropped above as "due_by không đổi". An Agent Change Due Date from the app
+     * is never blocked.
+     */
+    private function keepServerOwnedPriorityDeadline(
+        Ticket $ticket,
+        array $changes,
+        TicketTtrMetric $ttrMetric,
+        TicketEvent $event,
+        Carbon $newDue,
+        bool $hasTicketTypeChange
+    ): bool {
+        if (! PriorityChangedHandler::serverOwnsPriorityDeadline()) {
+            return false;
+        }
+
+        $previousMode = $this->resolveProcessingModeBeforeEvent(
+            $ticket,
+            $changes,
+            $ttrMetric->processing_mode
+        );
+        if ($previousMode !== 'priority-driven') {
+            return false;
+        }
+
+        $customFields = $event->event_data['ticket_data']['custom_fields'] ?? [];
+        $incomingMode = $this->customFieldByPrefix($customFields, ['cf_processing_mode', 'cf_sla_mode']);
+        if ($incomingMode === 'due-driven' && $this->findAppDueDateOperation($ticket->ticket_id, $newDue)) {
+            return false;
+        }
+
+        if (! PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket)) {
+            return false;
+        }
+
+        if ($ticket->isDirty()) {
+            $ticket->save();
+        }
+
+        app(PriorityChangedHandler::class)->enqueuePriorityDuePush(
+            $ticket->ticket_id,
+            'freshdesk_recalculated_due',
+            "event-{$event->id}"
+        );
+
+        Log::log($hasTicketTypeChange ? 'warning' : 'info', 'DueDateChangedHandler: kept server-owned priority Due Date', [
+            'ticket_id' => $ticket->ticket_id,
+            'freshdesk_due' => $newDue->toIso8601String(),
+            'server_due' => $ttrMetric->latest_due_date_ttr
+                ? Carbon::parse($ttrMetric->latest_due_date_ttr)->toIso8601String()
+                : null,
+            'ticket_type_changed' => $hasTicketTypeChange,
+        ]);
+
+        return true;
     }
 
     private function appendDueDateTimeline(

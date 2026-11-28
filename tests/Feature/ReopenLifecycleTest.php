@@ -1,0 +1,386 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\ExecuteFreshdeskOutboundOperationJob;
+use App\Models\FreshdeskGroup;
+use App\Models\FreshdeskOutboundOperation;
+use App\Models\SlaPolicy;
+use App\Models\Ticket;
+use App\Models\TicketEvent;
+use App\Models\TicketSlaStage;
+use App\Models\TicketSlaStageMetric;
+use App\Services\FreshdeskApiService;
+use App\Services\Sla\ReopenLifecycleService;
+use App\Services\Sla\RequesterRepliedHandler;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Http;
+use ReflectionMethod;
+use Tests\TestCase;
+
+/**
+ * Release 2, REOPEN_LIFECYCLE_ENABLED = true (BRD BR-REO-01/02, V.7, V.8).
+ * Ticket resolved 2026-08-01 10:00, closed 2026-08-02 10:00; threshold 7 days.
+ */
+class ReopenLifecycleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const L1_GROUP_ID = 5001;
+
+    private const REQUESTER_ID = 777001;
+
+    /** @var callable(Request): mixed */
+    private $freshdesk;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->freshdesk = fn (Request $request) => Http::response(['success' => true, 'tags' => []], 200);
+
+        config([
+            'freshdesk.reopen_lifecycle_enabled' => true,
+            'freshdesk.reopen_threshold_minutes' => 7 * 24 * 60,
+            'freshdesk.reopen_group_id' => null,
+            'freshdesk.domain' => 'qa.freshdesk.test',
+            'freshdesk.api_key' => 'qa-key',
+        ]);
+        // One stub for the whole test; a test swaps $this->freshdesk to script responses.
+        Http::fake(fn (Request $request) => ($this->freshdesk)($request));
+
+        FreshdeskGroup::create([
+            'group_id' => (string) self::L1_GROUP_ID,
+            'name' => 'L1 CSKH',
+            'main_layer' => 'L1',
+            'is_active' => true,
+            'is_default_assignment' => true,
+        ]);
+    }
+
+    public function test_reply_within_seven_days_reopens_the_same_ticket(): void
+    {
+        $ticket = $this->closedTicket();
+
+        $action = $this->reply($ticket, '2026-08-05T10:00:00Z');   // 3 days after Closed
+
+        $this->assertSame(ReopenLifecycleService::ACTION_REOPEN, $action);
+
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'reopen_ticket')->sole();
+        $this->assertSame(7, $operation->payload['status']);                       // Processing
+        $this->assertSame(self::L1_GROUP_ID, $operation->payload['group_id']);
+        $this->assertSame(1, $operation->payload['reopen_number']);
+        $this->assertSame(3 * 86400, $operation->payload['elapsed_seconds']);
+
+        $stage = TicketSlaStage::query()->where('trigger_type', 'reopen')->with('metrics')->sole();
+        $this->assertNull($stage->priority_stage_number);
+        $this->assertSame('not_applicable', $stage->metrics->firstWhere('metric_type', 'rt')->metric_result);
+        $this->assertSame('2026-08-05T10:00:00+00:00', $ticket->fresh()->reopened_at->toIso8601String());
+
+        $initial = TicketSlaStage::query()->where('trigger_type', 'initial')->sole();
+        $this->assertNotNull($initial->checkpoint_at);
+    }
+
+    public function test_elapsed_time_counts_from_resolved_when_the_ticket_is_resolved(): void
+    {
+        $ticket = $this->resolvedTicket();
+
+        // 7 days + 1 hour after Resolved -> beyond the threshold.
+        $action = $this->reply($ticket, '2026-08-08T11:00:00Z');
+
+        $this->assertSame(ReopenLifecycleService::ACTION_FOLLOWUP, $action);
+    }
+
+    public function test_freshdesk_auto_reopen_just_before_the_reply_still_counts_as_a_reply_on_a_closed_ticket(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-05T09:59:55Z');
+        $ticket->update(['status' => 'Open']);
+
+        $decision = app(ReopenLifecycleService::class)->decide($ticket->fresh(), $this->replyEvent($ticket, '2026-08-05T10:00:00Z'));
+
+        $this->assertSame(ReopenLifecycleService::ACTION_REOPEN, $decision['action']);
+        $this->assertTrue($decision['freshdesk_reopened']);
+        $this->assertSame('Closed', $decision['ended_status']);
+    }
+
+    public function test_reply_after_seven_days_requests_a_new_ticket_in_l1(): void
+    {
+        $ticket = $this->closedTicket();
+
+        $action = $this->reply($ticket, '2026-08-10T10:00:01Z');   // 8 days after Closed
+
+        $this->assertSame(ReopenLifecycleService::ACTION_FOLLOWUP, $action);
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
+        $create = $operation->payload['create_payload'];
+        $this->assertSame('Login error', $create['subject']);
+        $this->assertSame(self::REQUESTER_ID, $create['requester_id']);
+        $this->assertSame(2, $create['status']);                                     // Open
+        $this->assertSame(2, $create['priority']);                                   // Medium
+        $this->assertSame(self::L1_GROUP_ID, $create['group_id']);
+        $this->assertStringContainsString('#'.$ticket->ticket_id, $operation->payload['note_body']);
+        $this->assertNull($operation->payload['restore_status']);
+        $this->assertSame(0, TicketSlaStage::query()->where('trigger_type', 'reopen')->count());
+    }
+
+    public function test_after_seven_days_a_freshdesk_auto_reopen_is_put_back_to_closed(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
+
+        $this->reply($ticket, '2026-08-10T10:00:01Z');
+
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
+        $this->assertSame(5, $operation->payload['restore_status']);                // Closed
+    }
+
+    public function test_reply_on_a_running_ticket_does_nothing(): void
+    {
+        $ticket = $this->closedTicket();
+        // Agent reopened it a day earlier.
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-04T10:00:00Z');
+        $ticket->update(['status' => 'Open']);
+
+        $this->assertSame(ReopenLifecycleService::ACTION_NONE, $this->reply($ticket->fresh(), '2026-08-05T10:00:00Z'));
+        $this->assertSame(0, FreshdeskOutboundOperation::query()->count());
+    }
+
+    public function test_two_replies_before_the_reopen_takes_effect_reopen_only_once(): void
+    {
+        $ticket = $this->closedTicket();
+
+        $this->reply($ticket, '2026-08-05T10:00:00Z');
+        $second = $this->reply($ticket->fresh(), '2026-08-05T10:00:30Z');
+
+        $this->assertSame(ReopenLifecycleService::ACTION_NONE, $second);
+        $this->assertSame(1, TicketSlaStage::query()->where('trigger_type', 'reopen')->count());
+        $this->assertSame(1, FreshdeskOutboundOperation::query()->where('operation_type', 'reopen_ticket')->count());
+    }
+
+    public function test_the_same_reply_event_is_handled_once(): void
+    {
+        $ticket = $this->closedTicket();
+        $event = $this->replyEvent($ticket, '2026-08-05T10:00:00Z');
+
+        app(RequesterRepliedHandler::class)->handle($ticket->ticket_id, [], $event);
+        app(RequesterRepliedHandler::class)->handle($ticket->ticket_id, [], $event);
+
+        $this->assertSame(1, FreshdeskOutboundOperation::query()->count());
+    }
+
+    public function test_second_reopen_counts_from_the_latest_close_and_numbers_two(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->reply($ticket, '2026-08-05T10:00:00Z');
+
+        // Freshdesk: Closed -> Processing (the reopen), then closed again on 08-20.
+        $this->statusEvent($ticket, 'Closed', 'Processing', '2026-08-05T10:00:05Z');
+        $this->statusEvent($ticket, 'Processing', 'Closed', '2026-08-20T10:00:00Z');
+        $ticket->update(['status' => 'Closed']);
+
+        // 2 days after the second close; 18 days after the first one.
+        $this->reply($ticket->fresh(), '2026-08-22T10:00:00Z');
+
+        $operations = FreshdeskOutboundOperation::query()->where('operation_type', 'reopen_ticket')->orderBy('created_at')->get();
+        $this->assertCount(2, $operations);
+        $this->assertSame(2, $operations->last()->payload['reopen_number']);
+        $this->assertSame(2 * 86400, $operations->last()->payload['elapsed_seconds']);
+    }
+
+    public function test_flag_off_keeps_release_one_behaviour(): void
+    {
+        config(['freshdesk.reopen_lifecycle_enabled' => false]);
+        $ticket = $this->closedTicket();
+
+        $this->assertSame(ReopenLifecycleService::ACTION_NONE, $this->reply($ticket, '2026-08-05T10:00:00Z'));
+        $this->assertSame(0, FreshdeskOutboundOperation::query()->count());
+    }
+
+    public function test_reopen_operation_sets_processing_group_and_reopened_tag(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->reply($ticket, '2026-08-05T10:00:00Z');
+        $this->freshdesk = fn (Request $request) => $request->method() === 'GET'
+            ? Http::response(['id' => 1, 'tags' => ['vip']], 200)
+            : Http::response(['success' => true], 200);
+
+        $this->runOperation('reopen_ticket', 'reopenTicket');
+
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
+            && $request['status'] === 7
+            && $request['group_id'] === self::L1_GROUP_ID
+            && in_array('Reopened (1)', $request['tags'], true)
+            && in_array('vip', $request['tags'], true));
+    }
+
+    public function test_followup_operation_creates_the_ticket_adds_the_note_and_restores_the_old_status(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
+        $this->reply($ticket, '2026-08-10T10:00:01Z');
+        $newTicket = Ticket::create([
+            'ticket_id' => 99001,
+            'status' => 'Open',
+            'priority' => 'Medium',
+            'fd_created_at' => '2026-08-10T10:00:10Z',
+        ]);
+
+        $this->freshdesk = function (Request $request) {
+            if ($request->method() === 'GET') {
+                return Http::response(['results' => [], 'total' => 0], 200);
+            }
+            if ($request->method() === 'POST' && str_ends_with($request->url(), '/api/v2/tickets')) {
+                return Http::response(['id' => 99001], 201);
+            }
+
+            return Http::response(['success' => true], 200);
+        };
+
+        $remote = $this->runOperation('create_followup_ticket', 'createFollowupTicket');
+
+        $this->assertSame('99001', $remote);
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/api/v2/tickets')
+            && $request['requester_id'] === self::REQUESTER_ID);
+        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/tickets/99001/notes')
+            && $request['private'] === true);
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
+            && str_ends_with($request->url(), '/tickets/'.$ticket->ticket_id)
+            && $request['status'] === 5);
+        $this->assertSame($ticket->ticket_id, (int) $newTicket->fresh()->source_ticket_id);
+        $this->assertSame(ReopenLifecycleService::CREATION_REASON, $newTicket->fresh()->creation_reason);
+    }
+
+    // -----------------------------------------------------------------
+
+    private function reply(Ticket $ticket, string $at): string
+    {
+        return app(ReopenLifecycleService::class)->handleRequesterReply($ticket, $this->replyEvent($ticket, $at));
+    }
+
+    private function runOperation(string $type, string $method): string
+    {
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', $type)->sole();
+        $job = new ExecuteFreshdeskOutboundOperationJob($operation->operation_id, 'lease', 0, 0, 1);
+
+        return (new ReflectionMethod($job, $method))->invoke($job, app(FreshdeskApiService::class), $operation);
+    }
+
+    private function closedTicket(): Ticket
+    {
+        $ticket = $this->baseTicket('Closed');
+        $this->statusEvent($ticket, 'Open', 'Resolved', '2026-08-01T10:00:00Z');
+        $this->statusEvent($ticket, 'Resolved', 'Closed', '2026-08-02T10:00:00Z');
+
+        return $ticket;
+    }
+
+    private function resolvedTicket(): Ticket
+    {
+        $ticket = $this->baseTicket('Resolved');
+        $this->statusEvent($ticket, 'Open', 'Resolved', '2026-08-01T10:00:00Z');
+
+        return $ticket;
+    }
+
+    private function baseTicket(string $status): Ticket
+    {
+        $policy = SlaPolicy::create([
+            'ticket_type' => 'VIP SLA',
+            'priority' => 'Medium',
+            'version' => 1,
+            'total_seconds' => 168 * 3600,
+            'l1_seconds' => 4 * 3600,
+            'l2_seconds' => 49 * 3600,
+            'l3_seconds' => 66 * 3600,
+            'l4_seconds' => 49 * 3600,
+            'rt_seconds' => 4 * 3600,
+        ]);
+
+        $ticket = Ticket::create([
+            'ticket_id' => random_int(20000, 90000),
+            'subject' => 'Login error',
+            'status' => $status,
+            'priority' => 'Medium',
+            'ticket_type' => 'VIP SLA',
+            'requester_id' => self::REQUESTER_ID,
+            'fd_created_at' => '2026-07-31T08:00:00Z',
+            'resolved_at' => '2026-08-01T10:00:00Z',
+            'closed_at' => $status === 'Closed' ? '2026-08-02T10:00:00Z' : null,
+        ]);
+        $ticket->getOrCreateTtrMetric()->update([
+            'total_seconds' => 168 * 3600,
+            'used_seconds' => 20 * 3600,
+            'processing_mode' => 'priority-driven',
+            'latest_due_date_ttr' => '2026-08-07T08:00:00Z',
+        ]);
+        $ticket->getOrCreateFirstResponseMetric()->update([
+            'total_seconds' => 4 * 3600,
+            'used_seconds' => 3600,
+            'status' => 'ended_replied',
+            'first_response_at' => '2026-07-31T09:00:00Z',
+        ]);
+
+        $created = $this->event($ticket, TicketEvent::EVENT_TICKET_CREATED, [], '2026-07-31T08:00:00Z');
+        $stage = TicketSlaStage::create([
+            'ticket_id' => $ticket->ticket_id,
+            'sla_policy_id' => $policy->id,
+            'sequence_number' => 1,
+            'priority_stage_number' => 1,
+            'trigger_type' => 'initial',
+            'priority' => 'Medium',
+            'processing_mode' => 'priority-driven',
+            'opened_at' => '2026-07-31T08:00:00Z',
+            'opened_by_event_id' => $created->id,
+        ]);
+        TicketSlaStageMetric::create([
+            'ticket_sla_stage_id' => $stage->id,
+            'metric_type' => 'ttr',
+            'sla_goal_seconds' => 168 * 3600,
+            'used_before_seconds' => 0,
+            'effective_sla_seconds' => 168 * 3600,
+            'standard_due_at' => '2026-08-07T08:00:00Z',
+            'adjusted_due_at' => '2026-08-07T08:00:00Z',
+        ]);
+
+        return $ticket;
+    }
+
+    private function statusEvent(Ticket $ticket, string $old, string $new, string $at): TicketEvent
+    {
+        return $this->event($ticket, TicketEvent::EVENT_STATUS_CHANGED, [[
+            'field' => 'status',
+            'old_value' => $old,
+            'new_value' => $new,
+        ]], $at);
+    }
+
+    private function replyEvent(Ticket $ticket, string $at): TicketEvent
+    {
+        return TicketEvent::create([
+            'ticket_id' => $ticket->ticket_id,
+            'idempotency_key' => hash('sha256', $ticket->ticket_id.'reply'.$at),
+            'event_type' => TicketEvent::EVENT_REQUESTER_REPLIED,
+            'event_data' => ['conversation_data' => ['actor_id' => self::REQUESTER_ID, 'actor_type' => 'requester', 'updated_at' => $at]],
+            'field_changes' => [],
+            'status' => TicketEvent::STATUS_PROCESSING,
+            'event_timestamp' => $at,
+            'received_at' => $at,
+        ]);
+    }
+
+    private function event(Ticket $ticket, string $type, array $changes, string $at): TicketEvent
+    {
+        return TicketEvent::create([
+            'ticket_id' => $ticket->ticket_id,
+            'idempotency_key' => hash('sha256', $ticket->ticket_id.$type.$at.json_encode($changes)),
+            'event_type' => $type,
+            'event_data' => ['ticket_data' => ['updated_at' => $at]],
+            'field_changes' => $changes,
+            'status' => TicketEvent::STATUS_PROCESSED,
+            'event_timestamp' => $at,
+            'received_at' => $at,
+        ]);
+    }
+}

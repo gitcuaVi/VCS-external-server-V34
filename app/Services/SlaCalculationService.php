@@ -37,6 +37,42 @@ class SlaCalculationService
         app(StatusChangedHandler::class)->handle($ticketId, $ticketData, $changes, $event);
 
         $this->processSecondaryChanges($ticketId, $ticketData, $changes, $event, 'status');
+
+        $this->pushServerOwnedDueOnResume($ticketId, $changes, $event);
+    }
+
+    /**
+     * Release 2: Freshdesk refuses due_by while its SLA timer is off, and the
+     * server shifts its Due Date when the ticket resumes. Push the server value
+     * again whenever a ticket that has a server-owned priority deadline returns
+     * to a Run status.
+     */
+    protected function pushServerOwnedDueOnResume(int $ticketId, array $changes, TicketEvent $event): void
+    {
+        if (! PriorityChangedHandler::serverOwnsPriorityDeadline()) {
+            return;
+        }
+
+        $statusChange = collect($changes)->firstWhere('field', 'status');
+        $timerService = app(TimerService::class);
+        if (! $statusChange
+            || ! $timerService->isRunStatus($statusChange['new_value'] ?? null)
+            || $timerService->isRunStatus($statusChange['old_value'] ?? null)) {
+            return;
+        }
+
+        $ticket = Ticket::where('ticket_id', $ticketId)->first();
+        if (! $ticket
+            || $ticket->getOrCreateTtrMetric()->processing_mode !== 'priority-driven'
+            || ! PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket)) {
+            return;
+        }
+
+        app(PriorityChangedHandler::class)->enqueuePriorityDuePush(
+            $ticketId,
+            'ticket_resumed',
+            "event-{$event->id}"
+        );
     }
 
     public function handlePriorityChanged(int $ticketId, array $ticketData, array $changes, TicketEvent $event): void

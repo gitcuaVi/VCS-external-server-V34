@@ -10,7 +10,9 @@ use App\Models\FreshdeskOutboundOperation;
 use App\Models\Ticket;
 use App\Models\TicketLogicOutbox;
 use App\Services\FreshdeskApiService;
+use App\Services\Queue\FreshdeskOutboundService;
 use App\Services\Sla\AppTimerSyncService;
+use App\Services\Sla\TimerService;
 use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -86,6 +88,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             }
             $remoteId = match ($operation->operation_type) {
                 'sync_sla' => $this->syncSla($syncService, $ticket),
+                FreshdeskOutboundService::SYNC_PRIORITY_DUE => $this->syncPriorityDue($freshdesk, $ticket),
                 'reopen_ticket' => $this->reopenTicket($freshdesk, $operation),
                 'create_followup_ticket' => $this->createFollowupTicket($freshdesk, $operation),
                 'change_due_date' => $this->changeDueDate($freshdesk, $operation),
@@ -189,6 +192,44 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         return (string) $ticket->ticket_id;
     }
 
+    /**
+     * Release 2 (BR-PRI-03): push the server-computed Due Date to Freshdesk.
+     * Always sends the latest DB value, so a superseded or late run is harmless.
+     */
+    private function syncPriorityDue(FreshdeskApiService $freshdesk, Ticket $ticket): string
+    {
+        $ttr = $ticket->getOrCreateTtrMetric();
+        if ($ttr->processing_mode !== 'priority-driven' || ! $ttr->latest_due_date_ttr) {
+            return 'skipped:not_priority_driven';
+        }
+
+        // Freshdesk rejects due_by while its SLA timer is off (Waiting, Pending,
+        // Resolved, Closed). The push is enqueued again when the ticket runs.
+        if (! app(TimerService::class)->isRunStatus($ticket->status)) {
+            return 'skipped:sla_timer_off';
+        }
+
+        $dueBy = Carbon::parse($ttr->latest_due_date_ttr)->utc();
+        $payload = ['due_by' => $dueBy->toIso8601ZuluString()];
+
+        $rt = $ticket->getOrCreateFirstResponseMetric();
+        $rtRunning = ! $rt->hasFirstResponse()
+            && ! in_array($rt->status, ['ended_replied', 'ended_closed_no_reply'], true);
+        if ($rtRunning && $rt->latest_due_date_rt) {
+            $frDueBy = Carbon::parse($rt->latest_due_date_rt)->utc();
+            // Freshdesk requires fr_due_by to be on or before due_by.
+            if ($frDueBy->lessThanOrEqualTo($dueBy)) {
+                $payload['fr_due_by'] = $frDueBy->toIso8601ZuluString();
+            }
+        }
+
+        if (! $freshdesk->updateTicket($ticket->ticket_id, $payload)) {
+            $this->throwForFailedCall($freshdesk, 'Freshdesk priority Due Date PUT failed.');
+        }
+
+        return 'due_by:'.$payload['due_by'];
+    }
+
     private function reopenTicket(
         FreshdeskApiService $freshdesk,
         FreshdeskOutboundOperation $operation
@@ -213,9 +254,15 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
                 $filtered[] = $tag;
             }
         }
-        $filtered[] = 'Reopened ('.($maxReopen + 1).')';
+        // BRD BR-REO-02: number from the server reopen count (CAL-REOPEN-COUNT).
+        $reopenNumber = (int) ($operation->payload['reopen_number'] ?? 0) ?: $maxReopen + 1;
+        $filtered[] = "Reopened ({$reopenNumber})";
         $filtered[] = $marker;
-        $payload = ['status' => 3, 'tags' => array_values(array_unique($filtered))];
+        // BRD V.8 step 1: Processing (status id from freshdesk.status_map).
+        $status = (int) ($operation->payload['status']
+            ?? array_search('Processing', config('freshdesk.status_map', []), true)
+            ?: 7);
+        $payload = ['status' => $status, 'tags' => array_values(array_unique($filtered))];
         if (! empty($operation->payload['group_id'])) {
             $payload['group_id'] = $operation->payload['group_id'];
         }
@@ -251,8 +298,14 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
                         'Freshdesk follow-up POST outcome requires reconciliation.'
                     );
                 }
-                throw new \RuntimeException('Freshdesk follow-up POST failed definitively.');
+                $this->throwForFailedCall($freshdesk, 'Freshdesk follow-up POST failed.');
             }
+        }
+
+        // A ticket found by marker on a normal retry was finished by the run
+        // that created it; only an unconfirmed POST still needs finishing.
+        if (! $existing || $operation->reconcile_only) {
+            $this->finishFollowupTicket($freshdesk, $operation, (int) $remoteId);
         }
 
         if (($operation->payload['set_due_driven'] ?? false)
@@ -267,6 +320,43 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         }
 
         return (string) $remoteId;
+    }
+
+    /**
+     * BRD V.7 case 3, after the new ticket exists: private note linking the old
+     * ticket, put the old ticket back to its End status if Freshdesk reopened
+     * it, and record the link on the new ticket. Best effort: the new ticket is
+     * already created, so a failure here is logged instead of retried (a retry
+     * would add the note twice).
+     */
+    private function finishFollowupTicket(
+        FreshdeskApiService $freshdesk,
+        FreshdeskOutboundOperation $operation,
+        int $newTicketId
+    ): void {
+        $payload = $operation->payload ?? [];
+        $sourceTicketId = (int) ($payload['source_ticket_id'] ?? $operation->ticket_id);
+
+        if (! empty($payload['note_body']) && ! $freshdesk->addTicketNote($newTicketId, (string) $payload['note_body'], true)) {
+            Log::warning('Freshdesk follow-up ticket created but the link note could not be added', [
+                ...$this->outboundContext($operation),
+                'new_ticket_id' => $newTicketId,
+            ]);
+        }
+
+        if (! empty($payload['restore_status'])
+            && ! $freshdesk->updateTicket($sourceTicketId, ['status' => (int) $payload['restore_status']])) {
+            Log::warning('Freshdesk follow-up ticket created but the old ticket could not be ended again', [
+                ...$this->outboundContext($operation),
+                'new_ticket_id' => $newTicketId,
+                'restore_status' => $payload['restore_status'],
+            ]);
+        }
+
+        Ticket::query()->where('ticket_id', $newTicketId)->whereNull('source_ticket_id')->update([
+            'source_ticket_id' => $sourceTicketId,
+            'creation_reason' => $payload['creation_reason'] ?? null,
+        ]);
     }
 
     private function changeDueDate(

@@ -2,6 +2,7 @@
 
 namespace App\Services\Sla;
 
+use App\Models\FreshdeskOutboundOperation;
 use App\Models\TicketEvent;
 use App\Models\Ticket;
 use App\Models\SlaPolicy;
@@ -37,6 +38,29 @@ class TicketCreatedHandler
     }
 
     /**
+     * BRD V.7 case 3: a ticket the server created for a reply after the reopen
+     * threshold keeps source_ticket_id / creation_reason, whichever of the
+     * webhook and the outbound completion arrives first.
+     */
+    private function linkFollowupSource(Ticket $ticket): void
+    {
+        if ($ticket->source_ticket_id) {
+            return;
+        }
+
+        $operation = FreshdeskOutboundOperation::query()
+            ->where('operation_type', ReopenLifecycleService::OPERATION_FOLLOWUP)
+            ->where('remote_id', (string) $ticket->ticket_id)
+            ->first();
+        if (! $operation) {
+            return;
+        }
+
+        $ticket->source_ticket_id = (int) ($operation->payload['source_ticket_id'] ?? $operation->ticket_id);
+        $ticket->creation_reason = $operation->payload['creation_reason'] ?? ReopenLifecycleService::CREATION_REASON;
+    }
+
+    /**
      * Xử lý sự kiện ticket_created.
      */
     public function handle(int $ticketId, array $ticketData, TicketEvent $event): void
@@ -61,6 +85,7 @@ class TicketCreatedHandler
         );
 
         $ticket->priority = $this->initService->normalizePriority($ticket->priority);
+        $this->linkFollowupSource($ticket);
         $ticket->save();
 
         $initialTimestamp = $ticket->fd_created_at

@@ -29,7 +29,8 @@ class RequesterRepliedHandler
             $event
         );
 
-        // Reopen/follow-up lifecycle is intentionally excluded from Release 1.
-        // Requester replies are recorded in the timeline only.
+        // Release 2 (BRD V.7/V.8): a reply on a Resolved/Closed ticket reopens
+        // it or creates a follow-up ticket. Off (Release 1): timeline only.
+        app(ReopenLifecycleService::class)->handleRequesterReply($ticket, $event);
     }
 }

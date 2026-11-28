@@ -15,6 +15,19 @@ use Illuminate\Support\Facades\Log;
 
 class AppTimerSyncService
 {
+    /** cf_timer_history.et keys read by the widget tooltip; null = no tooltip. */
+    private const EMPTY_EXTRA_TIME_INFO = [
+        'sg' => null,   // SLA goal of the current priority (ms)
+        'et' => null,   // extra time granted (ms)
+        'pu' => null,   // used time before the change (ms)
+        'pc' => null,   // priority changed at
+        'dn' => null,   // Due Date with extra time
+        'rsg' => null,  // RT: SLA goal (ms)
+        'ret' => null,  // RT: extra time (ms)
+        'rpu' => null,  // RT: used time before the change (ms)
+        'rfr' => null,  // RT: "First response used" line, not used by BRD 2.2.3
+    ];
+
     protected FreshdeskApiService $freshdeskService;
 
     protected TimerService $timerService;
@@ -89,6 +102,53 @@ class AppTimerSyncService
      * Generate the compact JSON format for UI.
      * All durations are converted from seconds to milliseconds.
      */
+    /**
+     * BRD VI 2.2.3: the tooltip shows only while the ticket is in a priority
+     * stage that granted extra time, and hides once that stage ends.
+     */
+    private function extraTimeInfo(
+        Ticket $ticket,
+        TicketTtrMetric $ttrMetric,
+        TicketFirstResponseMetric $rtMetric
+    ): array {
+        $info = self::EMPTY_EXTRA_TIME_INFO;
+
+        $stage = $ticket->slaStages
+            ->filter(fn ($stage): bool => $stage->trigger_type === 'priority_change'
+                && $stage->processing_mode === 'priority-driven'
+                && $stage->checkpoint_at === null)
+            ->sortByDesc('sequence_number')
+            ->first();
+        if (! $stage || $ttrMetric->processing_mode !== 'priority-driven') {
+            return $info;
+        }
+
+        $changedAt = $stage->opened_at?->toIso8601ZuluString();
+
+        $ttr = $stage->metrics->firstWhere('metric_type', 'ttr');
+        if ($ttr && (int) $ttr->extra_time_granted_seconds > 0) {
+            $info['sg'] = (int) $ttr->sla_goal_seconds * 1000;
+            $info['et'] = (int) $ttr->extra_time_granted_seconds * 1000;
+            $info['pu'] = (int) $ttr->used_before_seconds * 1000;
+            $info['pc'] = $changedAt;
+            $info['dn'] = $ttrMetric->latest_due_date_ttr?->toIso8601ZuluString();
+        }
+
+        $rt = $stage->metrics->firstWhere('metric_type', 'rt');
+        $rtRunning = ! $rtMetric->hasFirstResponse()
+            && ! in_array($rtMetric->status, ['ended_replied', 'ended_closed_no_reply'], true);
+        if ($rt && $rtRunning && (int) $rt->extra_time_granted_seconds > 0) {
+            $info['rsg'] = (int) $rt->sla_goal_seconds * 1000;
+            $info['ret'] = (int) $rt->extra_time_granted_seconds * 1000;
+            $info['rpu'] = (int) $rt->used_before_seconds * 1000;
+            $info['pc'] ??= $changedAt;
+            // 'rfr' is shown as "First response used" by the widget; BRD 2.2.3
+            // has no such line, so it stays null.
+        }
+
+        return $info;
+    }
+
     public function generateCompactJson(Ticket $ticket): array
     {
         $ticket->loadMissing(['groupMetrics', 'firstResponseMetric', 'statusMetric', 'slaStages.metrics']);
@@ -141,20 +201,12 @@ class AppTimerSyncService
             }
         }
 
-        // Release 1 keeps Priority/Extra Time calculations in the database only.
-        // These keys stay compatible with the current app payload but must not
-        // expose calculated Release 2 values to Freshdesk yet.
-        $extraInfo = [
-            'sg' => null,
-            'et' => null,
-            'pu' => null,
-            'pc' => null,
-            'dn' => null,
-            'rsg' => null,
-            'ret' => null,
-            'rpu' => null,
-            'rfr' => null,
-        ];
+        // Release 1 keeps Priority/Extra Time calculations in the database only;
+        // the keys stay null. Release 2 (Priority Extra Time on) fills them for
+        // the widget tooltip "SLA Adjustment" (BRD VI 2.2.3).
+        $extraInfo = PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket)
+            ? $this->extraTimeInfo($ticket, $ttrMetric, $rtMetric)
+            : self::EMPTY_EXTRA_TIME_INFO;
 
         $currentResoSeconds = max(0, (int) ($statusMetric->resolution_total_seconds ?? 0));
 
@@ -295,7 +347,12 @@ class AppTimerSyncService
     ): CarbonInterface {
         $failTime = $metric->overdue_at->avoidMutation();
 
-        if (! config('freshdesk.fail_time_include_priority_extra', false)) {
+        // With Priority Extra Time on, the extra time is part of the real
+        // deadline, so the fail time keeps it.
+        $includeExtra = config('freshdesk.fail_time_include_priority_extra', false)
+            || (PriorityChangedHandler::serverOwnsPriorityDeadline()
+                && $metric->eligibility_status === PriorityStageCalculator::ELIGIBILITY_GRANTED);
+        if (! $includeExtra) {
             $failTime = $failTime->subSeconds(
                 max(0, (int) $metric->extra_time_granted_seconds)
             );
