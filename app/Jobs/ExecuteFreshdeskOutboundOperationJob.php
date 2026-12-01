@@ -33,6 +33,9 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     /** Safety stop when created_at is unexpectedly missing (~24h at the 10-minute backoff cap). */
     private const FALLBACK_MAX_ATTEMPTS = 150;
 
+    /** Internal tag that lets an unconfirmed follow-up POST be found again. */
+    private const MARKER_PREFIX = 'v34op-';
+
     public function __construct(
         public readonly string $operationId,
         public readonly string $leaseToken,
@@ -265,34 +268,39 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         return "tag:{$tag}";
     }
 
+    /**
+     * No operation tag is written here: status, group and the "Reopened (n)"
+     * tag go out in one PUT, so finding "Reopened (n)" on the ticket means
+     * the reopen was already applied and a retry has nothing to do.
+     */
     private function reopenTicket(
         FreshdeskApiService $freshdesk,
         FreshdeskOutboundOperation $operation
     ): string {
-        $marker = $this->marker();
         $remote = $freshdesk->getTicket($operation->ticket_id);
         if (! is_array($remote)) {
             throw new \RuntimeException('Unable to reconcile Freshdesk ticket before reopen.');
         }
 
         $tags = is_array($remote['tags'] ?? null) ? $remote['tags'] : [];
-        if (in_array($marker, $tags, true)) {
-            return (string) $operation->ticket_id;
-        }
+        // BRD BR-REO-02: number from the server reopen count (CAL-REOPEN-COUNT).
+        $payloadNumber = (int) ($operation->payload['reopen_number'] ?? 0);
+        $reopenTag = "Reopened ({$payloadNumber})";
 
         $maxReopen = 0;
         $filtered = [];
-        foreach ($tags as $tag) {
+        foreach ($this->withoutOperationMarkers($tags) as $tag) {
+            if ($payloadNumber > 0 && strcasecmp(trim((string) $tag), $reopenTag) === 0) {
+                return (string) $operation->ticket_id;
+            }
             if (preg_match('/^Reopened(?:[\s_]*\(?(\d+)\)?)?$/i', trim((string) $tag), $matches)) {
                 $maxReopen = max($maxReopen, isset($matches[1]) ? (int) $matches[1] : 1);
             } else {
                 $filtered[] = $tag;
             }
         }
-        // BRD BR-REO-02: number from the server reopen count (CAL-REOPEN-COUNT).
-        $reopenNumber = (int) ($operation->payload['reopen_number'] ?? 0) ?: $maxReopen + 1;
+        $reopenNumber = $payloadNumber ?: $maxReopen + 1;
         $filtered[] = "Reopened ({$reopenNumber})";
-        $filtered[] = $marker;
         // BRD V.8 step 1: Processing (status id from freshdesk.status_map).
         $status = (int) ($operation->payload['status']
             ?? array_search('Processing', config('freshdesk.status_map', []), true)
@@ -308,39 +316,36 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         return (string) $operation->ticket_id;
     }
 
+    /**
+     * The new ticket is created with the operation tag so an unconfirmed POST
+     * can be found again instead of being sent twice. Once the new ticket ID
+     * is saved on the operation, retries use that ID, and the tag is removed
+     * from the ticket as the last step.
+     */
     private function createFollowupTicket(
         FreshdeskApiService $freshdesk,
         FreshdeskOutboundOperation $operation
     ): string {
         $marker = $this->marker();
-        $existing = $freshdesk->findTicketByOperationMarker($marker);
-        $remoteId = $existing['id'] ?? null;
+        $savedId = (int) ($operation->remote_id ?? 0);
+        $remoteId = $savedId;
 
-        if (! $remoteId) {
-            if ($operation->reconcile_only) {
-                throw new UncertainFreshdeskOutcomeException(
-                    'Freshdesk marker is not visible yet; POST will not be repeated blindly.'
-                );
-            }
-            $payload = $operation->payload['create_payload'] ?? [];
-            $payload['tags'] = array_values(array_unique(array_merge($payload['tags'] ?? [], [$marker])));
-            $created = $freshdesk->createTicket($payload);
-            $remoteId = $created['id'] ?? null;
-            if (! $remoteId) {
-                $context = $freshdesk->getLastErrorContext() ?? [];
-                if (($context['outcome_unknown'] ?? false) === true) {
-                    throw new UncertainFreshdeskOutcomeException(
-                        'Freshdesk follow-up POST outcome requires reconciliation.'
-                    );
-                }
-                $this->throwForFailedCall($freshdesk, 'Freshdesk follow-up POST failed.');
-            }
-        }
+        // An earlier run already created and finished the ticket when its ID
+        // is saved; only the steps after it remain.
+        if ($savedId === 0) {
+            [$remoteId, $foundByMarker] = $this->findOrCreateFollowupTicket($freshdesk, $operation, $marker);
 
-        // A ticket found by marker on a normal retry was finished by the run
-        // that created it; only an unconfirmed POST still needs finishing.
-        if (! $existing || $operation->reconcile_only) {
-            $this->finishFollowupTicket($freshdesk, $operation, (int) $remoteId);
+            // Save the ID before the tag can be removed, so a retry never
+            // depends on the tag to find this ticket.
+            if ($this->updateClaimed(['remote_id' => (string) $remoteId]) === 1) {
+                $savedId = $remoteId;
+            }
+
+            // A ticket found by marker on a normal retry was finished by the run
+            // that created it; only an unconfirmed POST still needs finishing.
+            if (! $foundByMarker || $operation->reconcile_only) {
+                $this->finishFollowupTicket($freshdesk, $operation, $remoteId);
+            }
         }
 
         if (($operation->payload['set_due_driven'] ?? false)
@@ -354,7 +359,78 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             );
         }
 
+        if ($savedId > 0) {
+            $this->removeOperationMarkers($freshdesk, $savedId);
+        }
+
         return (string) $remoteId;
+    }
+
+    /**
+     * @return array{0: int, 1: bool} the new ticket ID and whether it was
+     *                                 found by the operation tag
+     */
+    private function findOrCreateFollowupTicket(
+        FreshdeskApiService $freshdesk,
+        FreshdeskOutboundOperation $operation,
+        string $marker
+    ): array {
+        $existing = $freshdesk->findTicketByOperationMarker($marker);
+        if (! empty($existing['id'])) {
+            return [(int) $existing['id'], true];
+        }
+
+        if ($operation->reconcile_only) {
+            throw new UncertainFreshdeskOutcomeException(
+                'Freshdesk marker is not visible yet; POST will not be repeated blindly.'
+            );
+        }
+
+        $payload = $operation->payload['create_payload'] ?? [];
+        $payload['tags'] = array_values(array_unique(array_merge($payload['tags'] ?? [], [$marker])));
+        $created = $freshdesk->createTicket($payload);
+        if (! empty($created['id'])) {
+            return [(int) $created['id'], false];
+        }
+
+        $context = $freshdesk->getLastErrorContext() ?? [];
+        if (($context['outcome_unknown'] ?? false) === true) {
+            throw new UncertainFreshdeskOutcomeException(
+                'Freshdesk follow-up POST outcome requires reconciliation.'
+            );
+        }
+        $this->throwForFailedCall($freshdesk, 'Freshdesk follow-up POST failed.');
+    }
+
+    /**
+     * Remove the internal operation tag from a ticket. Safe to repeat: no PUT
+     * is sent when the tag is already gone.
+     */
+    private function removeOperationMarkers(FreshdeskApiService $freshdesk, int $ticketId): void
+    {
+        $remote = $freshdesk->getTicket($ticketId);
+        if (! is_array($remote)) {
+            throw new \RuntimeException('Unable to read Freshdesk ticket before removing the operation tag.');
+        }
+
+        $tags = is_array($remote['tags'] ?? null) ? $remote['tags'] : [];
+        $kept = $this->withoutOperationMarkers($tags);
+        if (count($kept) === count($tags)) {
+            return;
+        }
+
+        if (! $freshdesk->updateTicket($ticketId, ['tags' => $kept])) {
+            $this->throwForFailedCall($freshdesk, 'Freshdesk operation tag removal PUT failed.');
+        }
+    }
+
+    /** Drop every internal operation tag (v34op-...), keeping all other tags. */
+    private function withoutOperationMarkers(array $tags): array
+    {
+        return array_values(array_filter(
+            $tags,
+            static fn (mixed $tag): bool => ! str_starts_with(strtolower(trim((string) $tag)), self::MARKER_PREFIX)
+        ));
     }
 
     /**
@@ -603,7 +679,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
 
     private function marker(): string
     {
-        return 'v34op-'.substr(str_replace('-', '', $this->operationId), 0, 20);
+        return self::MARKER_PREFIX.substr(str_replace('-', '', $this->operationId), 0, 20);
     }
 
     /**
