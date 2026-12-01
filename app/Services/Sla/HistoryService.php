@@ -74,7 +74,13 @@ class HistoryService
     }
 
     /**
-     * Reconstruct Group History table by parsing timeline from `c`, `g`, `s` keys.
+     * Group History table from the `c`, `g`, `s` timeline keys.
+     *
+     * One row per period. A row starts at a change and lasts until the next
+     * one; Event and From -> To describe the change that started the row, and
+     * Active Group / Status are the values during the row. Changes logged at
+     * the same second (a reopen sets status and group in one Freshdesk
+     * update) form one change, so a group change is never dropped.
      */
     protected function buildGroupTable(Ticket $ticket): array
     {
@@ -84,97 +90,88 @@ class HistoryService
             ->orderBy('id', 'asc')
             ->get();
 
-        if ($histories->isEmpty()) {
-            return [];
-        }
-
         $table = [];
-        $periodStart = null;
-        $currentGroup = null;
-        $currentStatus = 'Open';
+        $period = null;
+        $group = null;
+        $status = 'Open';
 
-        foreach ($histories as $history) {
-            $key = $history->event_key;
-            $val = $history->event_value;
-            $time = $history->occurred_at;
+        foreach ($histories->groupBy(fn (TicketHistory $history) => $history->occurred_at->timestamp) as $changes) {
+            $startedAt = $changes->first()->occurred_at;
+            $previousGroup = $group;
 
-            if ($key === 'c') {
-                $periodStart = $time;
-                continue;
-            }
-
-            if (!$periodStart) {
-                $periodStart = $time;
-            }
-
-            if ($periodStart) {
-                if ($key === 'g' && $currentGroup && strcasecmp($this->resolveGroupName($currentGroup), $this->resolveGroupName($val)) === 0) {
-                    $currentGroup = $val;
-                    continue;
-                }
-
-                $durationSec = abs($time->timestamp - $periodStart->timestamp);
-                
-                if ($durationSec > 0) {
-                    $fromName = $currentGroup ? $this->resolveGroupName($currentGroup) : 'Unassigned';
-                    $toName = $key === 'g' ? $this->resolveGroupName($val) : $fromName;
-
-                    $eventType = 'Status Change';
-                    $fromTo = "{$fromName} -> {$toName}";
-                    
-                    if ($key === 'g') {
-                        $eventType = $currentGroup ? 'Update Group' : 'New assign';
-                        $fromTo = $currentGroup ? "{$fromName} -> {$toName}" : "Unassigned -> {$toName}";
-                    }
-
-                    $fullStatus = $this->getFullStatus($currentStatus);
-                    $table[] = [
-                        'from_time' => $periodStart->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
-                        'to_time' => $time->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
-                        'duration' => $this->formatDuration((int)$durationSec),
-                        'event' => $eventType,
-                        'active_group' => $key === 'g' ? $toName : $fromName,
-                        'from_to' => $fromTo,
-                        'status' => $fullStatus,
-                        'time_type' => $this->isPauseStatus($fullStatus) ? 'Pause status' : 'Active Status',
-                        '_ts' => $periodStart->timestamp
-                    ];
+            foreach ($changes as $change) {
+                if ($change->event_key === 'g') {
+                    $group = $change->event_value;
+                } elseif ($change->event_key === 's') {
+                    $status = $change->event_value;
                 }
             }
 
-            if ($key === 'g') {
-                $currentGroup = $val;
-            } elseif ($key === 's') {
-                $currentStatus = $val;
+            if ($period) {
+                $table[] = $this->groupRow($period, $startedAt);
             }
-
-            $periodStart = $time;
-        }
-
-        if ($periodStart) {
-            $now = now();
-            $durationSec = abs($now->timestamp - $periodStart->timestamp);
-            $fullStatus = $this->getFullStatus($currentStatus);
-            $activeGroupName = $currentGroup ? $this->resolveGroupName($currentGroup) : 'Unassigned';
-            $table[] = [
-                'from_time' => $periodStart->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
-                'to_time' => $now->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
-                'duration' => $this->formatDuration((int)$durationSec),
-                'event' => 'Current Status',
-                'active_group' => $activeGroupName,
-                'from_to' => $activeGroupName . " -> Current",
-                'status' => $fullStatus,
-                'time_type' => $this->isPauseStatus($fullStatus) ? 'Pause status' : 'Active Status',
-                '_ts' => $periodStart->timestamp
+            $period = [
+                'started_at' => $startedAt,
+                'from_group' => $previousGroup,
+                'group' => $group,
+                'status' => $status,
             ];
         }
 
-        usort($table, fn($a, $b) => $a['_ts'] <=> $b['_ts']);
-        
-        return array_map(function($row) {
-            unset($row['_ts']);
-            return $row;
-        }, $table);
+        if ($period) {
+            $table[] = $this->groupRow($period, now());
+        }
+
+        return $table;
+    }
+
+    /**
+     * @param  array{started_at: Carbon, from_group: ?string, group: ?string, status: string}  $period
+     */
+    private function groupRow(array $period, Carbon $endedAt): array
+    {
+        $fromName = $period['from_group'] ? $this->resolveGroupName($period['from_group']) : 'Unassigned';
+        $toName = $period['group'] ? $this->resolveGroupName($period['group']) : 'Unassigned';
+
+        $event = 'Status Change';
+        if (! $period['from_group'] && $period['group']) {
+            $event = 'New assign';
+        } elseif (strcasecmp($fromName, $toName) !== 0) {
+            $event = 'Update Group';
+        }
+
+        $fullStatus = $this->getFullStatus($period['status']);
+
+        return [
+            'from_time' => $period['started_at']->copy()->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
+            'to_time' => $endedAt->copy()->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
+            'duration' => $this->formatDuration(max(0, $endedAt->timestamp - $period['started_at']->timestamp)),
+            'event' => $event,
+            'active_group' => $toName,
+            'from_to' => "{$fromName} -> {$toName}",
+            'status' => $fullStatus,
+            'time_type' => $this->statusTimeType($fullStatus),
+        ];
+    }
+
+    /** BRD status classes: Run (Open, Processing), Pause (Waiting, Pending), End (Resolved, Closed). */
+    private function statusTimeType(string $fullStatus): string
+    {
+        if ($this->timerService) {
+            return match (true) {
+                $this->timerService->isRunStatus($fullStatus) => 'Run Status',
+                $this->timerService->isPauseStatus($fullStatus) => 'Pause Status',
+                $this->timerService->isEndStatus($fullStatus) => 'End Status',
+                default => '---',
+            };
+        }
+
+        return match (true) {
+            in_array($fullStatus, config('freshdesk.run_statuses', []), true) => 'Run Status',
+            in_array($fullStatus, config('freshdesk.pause_statuses', []), true) => 'Pause Status',
+            in_array($fullStatus, config('freshdesk.end_statuses', []), true) => 'End Status',
+            default => '---',
+        };
     }
 
     protected function buildDueDateTable(Ticket $ticket): array
@@ -250,20 +247,11 @@ class HistoryService
         return match (strtolower($status)) {
             'o', 'open' => 'Open',
             'p', 'pending' => 'Pending',
-            'w', 'waiting for customer' => 'Waiting For Customer',
+            'w', 'wfc', 'waiting for customer' => 'Waiting For Customer',
             'pr', 'processing' => 'Processing',
             'r', 'resolved' => 'Resolved',
             'c', 'closed' => 'Closed',
             default => $status,
         };
-    }
-
-    private function isPauseStatus(string $fullStatus): bool
-    {
-        if ($this->timerService) {
-            return $this->timerService->isPauseStatus($fullStatus);
-        }
-
-        return in_array($fullStatus, config('freshdesk.pause_statuses', []), true);
     }
 }
