@@ -99,7 +99,13 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         $previous = TicketSlaStage::query()->where('trigger_type', 'initial')->with('metrics')->sole();
         $this->assertSame('fail', $previous->metrics->firstWhere('metric_type', 'ttr')->metric_result);
         // No extra time: Freshdesk keeps managing the Due Date, nothing is pushed.
-        $this->assertSame(0, FreshdeskOutboundOperation::query()->count());
+        $this->assertSame(0, FreshdeskOutboundOperation::query()
+            ->where('operation_type', FreshdeskOutboundService::SYNC_PRIORITY_DUE)
+            ->count());
+        // The failed stage only queues the has_stage_fail_SLA tag.
+        $this->assertSame(1, FreshdeskOutboundOperation::query()
+            ->where('operation_type', FreshdeskOutboundService::ADD_TAG)
+            ->count());
     }
 
     public function test_priority_change_without_extra_time_keeps_release_one_flow(): void
@@ -121,7 +127,12 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         $this->changePriority($ticket, 'Urgent', 'High', '2026-08-10T16:00:00Z');
 
         $this->assertStringStartsWith('UC-4:', $this->stageMetric($ticket, 'ttr')->result_reason);
-        $this->assertSame(0, FreshdeskOutboundOperation::query()->count());
+        $this->assertSame(0, FreshdeskOutboundOperation::query()
+            ->where('operation_type', FreshdeskOutboundService::SYNC_PRIORITY_DUE)
+            ->count());
+        $this->assertSame(1, FreshdeskOutboundOperation::query()
+            ->where('operation_type', FreshdeskOutboundService::ADD_TAG)
+            ->count());
 
         // Freshdesk's own recalculation is still followed for this ticket.
         $this->dueDateChanged($ticket, '2026-08-11T08:00:00Z', '2026-08-10T16:00:05Z');

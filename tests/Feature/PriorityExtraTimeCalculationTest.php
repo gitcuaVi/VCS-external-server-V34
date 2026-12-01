@@ -10,6 +10,7 @@ use App\Models\TicketEvent;
 use App\Models\TicketSlaStage;
 use App\Models\TicketSlaStageMetric;
 use App\Services\FreshdeskApiService;
+use App\Services\Queue\FreshdeskOutboundService;
 use App\Services\Sla\AppTimerSyncService;
 use App\Services\Sla\PriorityChangedHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -163,11 +164,9 @@ class PriorityExtraTimeCalculationTest extends TestCase
             changedAt: '2026-08-10T08:10:00Z'
         );
 
+        // The tag must be queued, never sent to Freshdesk inside SLA processing.
         $freshdesk = $this->mock(FreshdeskApiService::class);
-        $freshdesk->shouldReceive('addTagToTicket')
-            ->once()
-            ->with($ticket->ticket_id, 'has_stage_fail_SLA')
-            ->andReturnTrue();
+        $freshdesk->shouldNotReceive('addTagToTicket', 'getTicket', 'updateTicket');
 
         app(PriorityChangedHandler::class)->handle(
             $ticket->ticket_id,
@@ -175,6 +174,12 @@ class PriorityExtraTimeCalculationTest extends TestCase
             $event->getFieldChanges(),
             $event
         );
+
+        $operation = FreshdeskOutboundOperation::query()
+            ->where('operation_type', FreshdeskOutboundService::ADD_TAG)
+            ->sole();
+        $this->assertSame($ticket->ticket_id, (int) $operation->ticket_id);
+        $this->assertSame(['tag' => 'has_stage_fail_SLA'], $operation->payload);
     }
 
     public function test_due_driven_and_completed_first_response_are_recorded_without_extra_time(): void

@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Models\FreshdeskGroup;
+use App\Models\FreshdeskOutboundOperation;
+use App\Services\Queue\FreshdeskOutboundService;
 use App\Models\SlaPolicy;
 use App\Models\Ticket;
 use App\Models\TicketEvent;
@@ -108,11 +110,9 @@ class AgentRepliedSlaFailureTest extends TestCase
             'received_at' => now(),
         ]);
 
+        // The tag must be queued, never sent to Freshdesk inside SLA processing.
         $freshdesk = $this->mock(FreshdeskApiService::class);
-        $freshdesk->shouldReceive('addTagToTicket')
-            ->once()
-            ->with($ticket->ticket_id, 'has_stage_fail_SLA')
-            ->andReturnTrue();
+        $freshdesk->shouldNotReceive('addTagToTicket', 'getTicket', 'updateTicket');
 
         app(AgentRepliedHandler::class)->handle(
             $ticket->ticket_id,
@@ -124,5 +124,12 @@ class AgentRepliedSlaFailureTest extends TestCase
         $this->assertSame('fail', $stageRtMetric->metric_result);
         $this->assertSame('agent_replied_after_due', $stageRtMetric->result_reason);
         $this->assertSame('1001', (string) $stageRtMetric->overdue_owner_group_id);
+
+        $operation = FreshdeskOutboundOperation::query()
+            ->where('operation_type', FreshdeskOutboundService::ADD_TAG)
+            ->sole();
+        $this->assertSame($ticket->ticket_id, (int) $operation->ticket_id);
+        $this->assertSame(['tag' => 'has_stage_fail_SLA'], $operation->payload);
+        $this->assertSame('ready', $operation->state);
     }
 }

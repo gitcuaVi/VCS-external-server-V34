@@ -5,17 +5,17 @@ namespace App\Services\Sla;
 use App\Models\Ticket;
 use App\Models\TicketEvent;
 use App\Models\TicketSlaStage;
-use App\Services\FreshdeskApiService;
+use App\Services\Queue\FreshdeskOutboundService;
 use Carbon\Carbon;
 
 class SlaStageService
 {
-    protected FreshdeskApiService $freshdeskService;
+    protected FreshdeskOutboundService $outboundService;
 
     public function __construct(
-        ?FreshdeskApiService $freshdeskService = null
+        ?FreshdeskOutboundService $outboundService = null
     ) {
-        $this->freshdeskService = $freshdeskService ?? app(FreshdeskApiService::class);
+        $this->outboundService = $outboundService ?? app(FreshdeskOutboundService::class);
     }
 
     public function checkpointOpenStage(
@@ -94,7 +94,12 @@ class SlaStageService
         ]);
 
         if ($stage->metrics()->where('metric_result', 'fail')->exists()) {
-            $this->freshdeskService->addTagToTicket($ticket->ticket_id, 'has_stage_fail_SLA');
+            // Queued, never called inline: a Freshdesk error must not fail this event.
+            $this->outboundService->enqueueAddTag(
+                $ticket->ticket_id,
+                FreshdeskOutboundService::STAGE_FAIL_TAG,
+                "stage:{$stage->id}"
+            );
         }
 
         return $stage;

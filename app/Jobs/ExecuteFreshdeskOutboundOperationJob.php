@@ -93,6 +93,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
                 'create_followup_ticket' => $this->createFollowupTicket($freshdesk, $operation),
                 'change_due_date' => $this->changeDueDate($freshdesk, $operation),
                 'change_group' => $this->changeGroup($freshdesk, $operation),
+                FreshdeskOutboundService::ADD_TAG => $this->addTag($freshdesk, $operation),
                 default => throw new FreshdeskPermanentApiException(
                     "Unsupported outbound operation: {$operation->operation_type}"
                 ),
@@ -228,6 +229,40 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         }
 
         return 'due_by:'.$payload['due_by'];
+    }
+
+    /**
+     * Add one tag, keeping the tags already on the ticket. Safe to repeat:
+     * a tag that is already there is not sent again.
+     */
+    private function addTag(
+        FreshdeskApiService $freshdesk,
+        FreshdeskOutboundOperation $operation
+    ): string {
+        $tag = trim((string) ($operation->payload['tag'] ?? ''));
+        if ($tag === '') {
+            throw new FreshdeskPermanentApiException('Add-tag outbound operation is missing the tag.');
+        }
+
+        $remote = $freshdesk->getTicket($operation->ticket_id);
+        if (! is_array($remote)) {
+            throw new \RuntimeException('Unable to read Freshdesk ticket before adding a tag.');
+        }
+
+        $tags = is_array($remote['tags'] ?? null) ? $remote['tags'] : [];
+        foreach ($tags as $existingTag) {
+            if (strcasecmp(trim((string) $existingTag), $tag) === 0) {
+                return "tag:{$tag}:present";
+            }
+        }
+
+        if (! $freshdesk->updateTicket($operation->ticket_id, [
+            'tags' => array_values([...$tags, $tag]),
+        ])) {
+            $this->throwForFailedCall($freshdesk, 'Freshdesk add-tag PUT failed.');
+        }
+
+        return "tag:{$tag}";
     }
 
     private function reopenTicket(

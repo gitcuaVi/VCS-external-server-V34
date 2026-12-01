@@ -15,8 +15,31 @@ class FreshdeskOutboundService
     /** Pushes the server Due Date (due_by / fr_due_by) after a Priority change (Release 2). */
     public const SYNC_PRIORITY_DUE = 'sync_priority_due';
 
+    /**
+     * Adds one tag on Freshdesk. Queued instead of called inline so a Freshdesk
+     * error (rate limit, timeout, 5xx) can never fail the SLA calculation.
+     */
+    public const ADD_TAG = 'add_tag';
+
+    /** Tag put on a ticket once any of its SLA stages failed (BR-EVL-01). */
+    public const STAGE_FAIL_TAG = 'has_stage_fail_SLA';
+
     /** Operations that always push the latest DB state: only the newest per ticket matters. */
     private const LATEST_STATE_OPERATIONS = [self::SYNC_SLA, self::SYNC_PRIORITY_DUE];
+
+    /**
+     * Queue a tag for the ticket. The row is written in the caller's
+     * transaction, so it is only sent to Freshdesk once that work commits.
+     */
+    public function enqueueAddTag(int $ticketId, string $tag, string $sourceKey): FreshdeskOutboundOperation
+    {
+        return $this->enqueueCommand(
+            $ticketId,
+            self::ADD_TAG,
+            "add-tag:{$tag}:{$ticketId}:{$sourceKey}",
+            ['tag' => $tag]
+        );
+    }
 
     public function enqueueForEvent(
         TicketEvent $event,

@@ -4,7 +4,7 @@ namespace App\Services\Sla;
 
 use App\Models\TicketEvent;
 use App\Models\Ticket;
-use App\Services\FreshdeskApiService;
+use App\Services\Queue\FreshdeskOutboundService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
@@ -15,16 +15,16 @@ class AgentRepliedHandler
 {
     protected TimerService $timerService;
     protected TimelineService $timelineService;
-    protected FreshdeskApiService $freshdeskService;
+    protected FreshdeskOutboundService $outboundService;
 
     public function __construct(
         TimerService $timerService,
         TimelineService $timelineService,
-        ?FreshdeskApiService $freshdeskService = null
+        ?FreshdeskOutboundService $outboundService = null
     ) {
         $this->timerService = $timerService;
         $this->timelineService = $timelineService;
-        $this->freshdeskService = $freshdeskService ?? app(FreshdeskApiService::class);
+        $this->outboundService = $outboundService ?? app(FreshdeskOutboundService::class);
     }
 
     /**
@@ -99,7 +99,12 @@ class AgentRepliedHandler
                 ]);
 
                 if ($failed) {
-                    $this->freshdeskService->addTagToTicket($ticket->ticket_id, 'has_stage_fail_SLA');
+                    // Queued, never called inline: a Freshdesk error must not fail this event.
+                    $this->outboundService->enqueueAddTag(
+                        $ticket->ticket_id,
+                        FreshdeskOutboundService::STAGE_FAIL_TAG,
+                        "event:{$event->id}"
+                    );
                 }
             }
         }
