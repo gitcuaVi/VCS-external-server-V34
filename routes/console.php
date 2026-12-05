@@ -11,6 +11,9 @@ Artisan::command('inspire', function () {
 Schedule::command('system-health:check')
     ->everyMinute()
     ->withoutOverlapping(2);
+Schedule::command('system-health:queue')
+    ->everyMinute()
+    ->withoutOverlapping(2);
 Schedule::command('rocketchat-audit:sync --limit=100')
     ->everyMinute()
     ->withoutOverlapping(5);

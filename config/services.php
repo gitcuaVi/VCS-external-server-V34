@@ -57,6 +57,9 @@ return [
         'redis_reminder_seconds' => (int) env('ROCKETCHAT_REDIS_REMINDER_SECONDS', 1800),
         'database_monitor_enabled' => (bool) env('ROCKETCHAT_DATABASE_MONITOR_ENABLED', true),
         'database_reminder_seconds' => (int) env('ROCKETCHAT_DATABASE_REMINDER_SECONDS', 1800),
+        'queue_monitor_enabled' => (bool) env('ROCKETCHAT_QUEUE_MONITOR_ENABLED', true),
+        'queue_congestion_threshold' => (int) env('ROCKETCHAT_QUEUE_CONGESTION_THRESHOLD', 100),
+        'queue_monitor_queues' => ['ticket-logic', 'freshdesk-outbound', 'freshdesk-ingest'],
     ],
 
     'admin' => [
