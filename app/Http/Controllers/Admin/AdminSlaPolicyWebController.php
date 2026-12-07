@@ -178,7 +178,10 @@ class AdminSlaPolicyWebController extends Controller
             ->where('priority', $policy->priority)
             ->orderByDesc('version')
             ->get()
-            ->map(fn (SlaPolicy $version): array => $this->snapshot($version));
+            ->map(fn (SlaPolicy $version): array => $this->snapshot($version) + [
+                'created_at_display' => $version->created_at
+                    ?->copy()->timezone(config('app.display_timezone'))->format('d/m/Y H:i:s'),
+            ]);
 
         return response()->json(['data' => $versions]);
     }

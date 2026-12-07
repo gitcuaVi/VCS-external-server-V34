@@ -177,7 +177,9 @@ class SystemLogReader
         }
 
         try {
-            $timestamp = CarbonImmutable::parse($matches['timestamp']);
+            // Log lines are written in the app timezone (UTC); show them in UTC+7.
+            $timestamp = CarbonImmutable::parse($matches['timestamp'], config('app.timezone'))
+                ->setTimezone(config('app.display_timezone'));
         } catch (\Throwable) {
             return null;
         }

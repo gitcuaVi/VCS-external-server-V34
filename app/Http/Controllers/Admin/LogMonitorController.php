@@ -89,7 +89,7 @@ class LogMonitorController extends Controller
                         'name' => $file->getFilename(),
                         'display_name' => $this->logDisplayName($file->getFilename()),
                         'size' => number_format($file->getSize() / 1024, 2).' KB',
-                        'updated_at' => Carbon::createFromTimestamp($file->getMTime())->format('Y-m-d H:i:s'),
+                        'updated_at' => Carbon::createFromTimestamp($file->getMTime(), config('app.display_timezone'))->format('Y-m-d H:i:s'),
                     ];
                 }
             }
@@ -127,11 +127,11 @@ class LogMonitorController extends Controller
             }
 
             if ($request->filled('date_from')) {
-                $query->where('attempted_at', '>=', Carbon::parse($request->input('date_from'))->startOfDay());
+                $query->where('attempted_at', '>=', $this->displayDayBoundary((string) $request->input('date_from'), false));
             }
 
             if ($request->filled('date_to')) {
-                $query->where('attempted_at', '<=', Carbon::parse($request->input('date_to'))->endOfDay());
+                $query->where('attempted_at', '<=', $this->displayDayBoundary((string) $request->input('date_to'), true));
             }
 
             $logs = $query->orderBy('attempted_at', 'desc')->paginate(20)->withQueryString();
@@ -231,7 +231,7 @@ class LogMonitorController extends Controller
         $fileMetadata = [];
         foreach ($files as $file) {
             $path = $logPath.DIRECTORY_SEPARATOR.$file;
-            $modifiedAt = File::isFile($path) ? Carbon::createFromTimestamp(File::lastModified($path)) : null;
+            $modifiedAt = File::isFile($path) ? Carbon::createFromTimestamp(File::lastModified($path), config('app.display_timezone')) : null;
             $fileMetadata[$file] = [
                 'label' => $file,
                 'size' => File::isFile($path) ? File::size($path) : 0,
@@ -261,6 +261,18 @@ class LogMonitorController extends Controller
             'sourceIsStale',
             'staleAfterHours'
         ));
+    }
+
+    /**
+     * Start/end of a day as the admin sees it (UTC+7), converted back to the
+     * app timezone (UTC) so it compares correctly with stored timestamps.
+     */
+    private function displayDayBoundary(string $date, bool $endOfDay): Carbon
+    {
+        $day = Carbon::parse($date, config('app.display_timezone'));
+        $day = $endOfDay ? $day->endOfDay() : $day->startOfDay();
+
+        return $day->setTimezone(config('app.timezone'));
     }
 
     private function logDisplayName(string $fileName): string
@@ -307,10 +319,10 @@ class LogMonitorController extends Controller
             });
         }
         if ($request->filled('date_from')) {
-            $query->where('attempted_at', '>=', Carbon::parse($request->input('date_from'))->startOfDay());
+            $query->where('attempted_at', '>=', $this->displayDayBoundary((string) $request->input('date_from'), false));
         }
         if ($request->filled('date_to')) {
-            $query->where('attempted_at', '<=', Carbon::parse($request->input('date_to'))->endOfDay());
+            $query->where('attempted_at', '<=', $this->displayDayBoundary((string) $request->input('date_to'), true));
         }
 
         $logs = $query->orderBy('attempted_at', 'desc')->get();
@@ -418,7 +430,7 @@ class LogMonitorController extends Controller
                     'name' => $file->getFilename(),
                     'path' => str_replace('\\', '/', $relativePath),
                     'size' => number_format($file->getSize() / 1024, 2).' KB',
-                    'updated_at' => Carbon::createFromTimestamp($file->getMTime())->format('Y-m-d H:i:s'),
+                    'updated_at' => Carbon::createFromTimestamp($file->getMTime(), config('app.display_timezone'))->format('Y-m-d H:i:s'),
                     'quarantine_reason' => $quarantineMetadata['reason_code'] ?? null,
                     'ticket_id' => $summary['ticket_id'],
                     'event_type' => $summary['event_type'],

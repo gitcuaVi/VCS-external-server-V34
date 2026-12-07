@@ -78,7 +78,7 @@
                 <div class="text-xs leading-relaxed">
                     <strong>Nguồn log không còn cập nhật.</strong>
                     @if($latestTimestamp)
-                        Lần cập nhật gần nhất: {{ $latestTimestamp->format('d/m/Y H:i:s') }}.
+                        Lần cập nhật gần nhất: {{ $latestTimestamp->format('d/m/Y H:i:s') }} (UTC+7).
                     @else
                         Không tìm thấy tệp log ứng dụng.
                     @endif

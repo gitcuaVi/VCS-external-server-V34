@@ -43,7 +43,7 @@
                                     {{ $user->is_active ? 'Hoạt động' : 'Đã khóa' }}
                                 </span>
                             </td>
-                            <td class="px-4 py-3 text-slate-500">{{ $user->last_login_at?->format('d/m/Y H:i:s') ?? '—' }}</td>
+                            <td class="px-4 py-3 text-slate-500">{{ $user->last_login_at?->timezone(config('app.display_timezone'))->format('d/m/Y H:i:s') ?? '—' }}</td>
                             <td class="px-4 py-3 text-right whitespace-nowrap">
                                 <button type="button" onclick="document.getElementById('edit-user-{{ $user->id }}').showModal()"
                                     class="text-sky-700 hover:text-sky-900 font-semibold">Sửa</button>
