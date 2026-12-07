@@ -65,6 +65,26 @@ class OutboundOperationController extends Controller
         return back()->with('success', "Đã xếp lịch sync lại ticket {$ticketId}.");
     }
 
+    public function retryFollowupNote(Request $request, string $operationId): RedirectResponse
+    {
+        try {
+            $operation = $this->retry->retryFollowupNote($operationId);
+        } catch (InvalidArgumentException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
+
+        $this->audit->record(
+            $request,
+            'outbound.retry_followup_note',
+            'ticket',
+            (int) $operation->ticket_id,
+            ['operation_id' => $operationId],
+            ['new_ticket_id' => $operation->remote_id]
+        );
+
+        return back()->with('success', "Đã thêm lại ghi chú liên kết vào ticket {$operation->remote_id}.");
+    }
+
     public function retryOperation(Request $request, string $operationId): RedirectResponse
     {
         try {

@@ -11,6 +11,7 @@ use App\Models\Ticket;
 use App\Models\TicketLogicOutbox;
 use App\Services\FreshdeskApiService;
 use App\Services\Queue\FreshdeskOutboundService;
+use App\Services\RocketChatService;
 use App\Services\Sla\AppTimerSyncService;
 use App\Services\Sla\TimerService;
 use Carbon\Carbon;
@@ -107,7 +108,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
                 'completed_at' => now(),
                 'lease_token' => null,
                 'visibility_at' => null,
-                'last_error' => null,
+                'last_error' => $operation->payload['link_note_error'] ?? null,
                 'remote_id' => $remoteId,
             ]);
             Log::info('Freshdesk outbound operation completed', array_merge(
@@ -177,6 +178,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             ]);
         } catch (FreshdeskPermanentApiException $exception) {
             $this->markFailed($exception->getMessage());
+            $this->alertFailedPriorityDue($operation, $exception);
             Log::warning('Freshdesk outbound operation failed permanently', [
                 ...$this->outboundContext($operation),
                 'status' => $exception->status,
@@ -330,22 +332,31 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         $savedId = (int) ($operation->remote_id ?? 0);
         $remoteId = $savedId;
 
-        // An earlier run already created and finished the ticket when its ID
-        // is saved; only the steps after it remain.
+        // When the ID is saved the ticket exists. The finishing steps are done
+        // too, unless the run that saved the ID was interrupted before they
+        // completed (finish_pending), e.g. by the API rate limit.
         if ($savedId === 0) {
             [$remoteId, $foundByMarker] = $this->findOrCreateFollowupTicket($freshdesk, $operation, $marker);
 
+            // A ticket found by marker on a normal retry was finished by the run
+            // that created it; only an unconfirmed POST still needs finishing.
+            $needsFinish = ! $foundByMarker || $operation->reconcile_only;
+
             // Save the ID before the tag can be removed, so a retry never
-            // depends on the tag to find this ticket.
-            if ($this->updateClaimed(['remote_id' => (string) $remoteId]) === 1) {
+            // depends on the tag to find this ticket. The pending flag is
+            // saved with it, so an interrupted finish is picked up again.
+            $saved = $needsFinish
+                ? $this->savePayloadFlags($operation, ['finish_pending' => true], ['remote_id' => (string) $remoteId])
+                : $this->updateClaimed(['remote_id' => (string) $remoteId]);
+            if ($saved === 1) {
                 $savedId = $remoteId;
             }
 
-            // A ticket found by marker on a normal retry was finished by the run
-            // that created it; only an unconfirmed POST still needs finishing.
-            if (! $foundByMarker || $operation->reconcile_only) {
+            if ($needsFinish) {
                 $this->finishFollowupTicket($freshdesk, $operation, $remoteId);
             }
+        } elseif ($operation->payload['finish_pending'] ?? false) {
+            $this->finishFollowupTicket($freshdesk, $operation, $remoteId);
         }
 
         if (($operation->payload['set_due_driven'] ?? false)
@@ -436,9 +447,9 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     /**
      * BRD V.7 case 3, after the new ticket exists: private note linking the old
      * ticket, put the old ticket back to its End status if Freshdesk reopened
-     * it, and record the link on the new ticket. Best effort: the new ticket is
-     * already created, so a failure here is logged instead of retried (a retry
-     * would add the note twice).
+     * it, and record the link on the new ticket. A failed call is logged, not
+     * retried. A rate limit stops the job instead; the retry runs the steps
+     * again, skipping the note once it was added (a retry would add it twice).
      */
     private function finishFollowupTicket(
         FreshdeskApiService $freshdesk,
@@ -448,11 +459,17 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         $payload = $operation->payload ?? [];
         $sourceTicketId = (int) ($payload['source_ticket_id'] ?? $operation->ticket_id);
 
-        if (! empty($payload['note_body']) && ! $freshdesk->addTicketNote($newTicketId, (string) $payload['note_body'], true)) {
-            Log::warning('Freshdesk follow-up ticket created but the link note could not be added', [
-                ...$this->outboundContext($operation),
-                'new_ticket_id' => $newTicketId,
-            ]);
+        if (! empty($payload['note_body']) && ! ($payload['link_note_added'] ?? false)) {
+            $flags = ['link_note_added' => true];
+            if (! $freshdesk->addTicketNote($newTicketId, (string) $payload['note_body'], true)) {
+                Log::warning('Freshdesk follow-up ticket created but the link note could not be added', [
+                    ...$this->outboundContext($operation),
+                    'new_ticket_id' => $newTicketId,
+                ]);
+                // Shown on the Freshdesk sync page, where an operator can add the note again.
+                $flags['link_note_error'] = "Ticket {$newTicketId} đã tạo nhưng chưa thêm được ghi chú liên kết.";
+            }
+            $this->savePayloadFlags($operation, $flags);
         }
 
         if (! empty($payload['restore_status'])
@@ -468,6 +485,8 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             'source_ticket_id' => $sourceTicketId,
             'creation_reason' => $payload['creation_reason'] ?? null,
         ]);
+
+        $this->savePayloadFlags($operation, ['finish_pending' => false]);
     }
 
     private function changeDueDate(
@@ -702,6 +721,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
 
         if ($windowExpired) {
             $this->markFailed($exception->getMessage());
+            $this->alertFailedPriorityDue($operation, $exception);
             Log::warning('Freshdesk outbound operation failed after retry window', [
                 ...$this->outboundContext($operation),
                 'attempt_count' => $attemptCount,
@@ -757,6 +777,31 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         throw new \RuntimeException($message.$detail);
     }
 
+    /**
+     * A priority Due Date push that fails for good leaves Freshdesk with a
+     * different due_by than the server (which already dropped Freshdesk's own
+     * recalculation), so it is reported instead of only logged.
+     */
+    private function alertFailedPriorityDue(FreshdeskOutboundOperation $operation, \Throwable $exception): void
+    {
+        if ($operation->operation_type !== FreshdeskOutboundService::SYNC_PRIORITY_DUE) {
+            return;
+        }
+
+        try {
+            app(RocketChatService::class)->sendSystemErrorAlert(
+                $exception,
+                (int) $operation->ticket_id,
+                FreshdeskOutboundService::SYNC_PRIORITY_DUE
+            );
+        } catch (\Throwable $alertException) {
+            Log::warning('Failed to alert on a failed priority Due Date push', [
+                ...$this->outboundContext($operation),
+                'error' => $alertException->getMessage(),
+            ]);
+        }
+    }
+
     private function markFailed(string $reason): void
     {
         $this->updateClaimed([
@@ -766,6 +811,25 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             'visibility_at' => null,
             'last_error' => mb_substr($reason, 0, 1000),
         ]);
+    }
+
+    /**
+     * Merge flags into the operation payload while this job holds its lease,
+     * optionally in the same update as other columns. The model is updated
+     * too, so later steps of this run see the flags.
+     *
+     * @param  array<string, mixed>  $flags
+     * @param  array<string, mixed>  $columns
+     */
+    private function savePayloadFlags(FreshdeskOutboundOperation $operation, array $flags, array $columns = []): int
+    {
+        $payload = array_merge($operation->payload ?? [], $flags);
+        $updated = $this->updateClaimed([...$columns, 'payload' => json_encode($payload)]);
+        if ($updated === 1) {
+            $operation->payload = $payload;
+        }
+
+        return $updated;
     }
 
     /** Update the operation only while this job still holds its lease. */

@@ -45,6 +45,7 @@ Route::prefix('admin')->group(function () {
             Route::get('/outbound-operations', [OutboundOperationController::class, 'index'])->name('admin.outbound.index');
             Route::post('/outbound-operations/tickets/{ticketId}/resync', [OutboundOperationController::class, 'resyncTicket'])->name('admin.outbound.resync')->whereNumber('ticketId');
             Route::post('/outbound-operations/{operationId}/retry', [OutboundOperationController::class, 'retryOperation'])->name('admin.outbound.retry')->whereUuid('operationId');
+            Route::post('/outbound-operations/{operationId}/followup-note', [OutboundOperationController::class, 'retryFollowupNote'])->name('admin.outbound.followup_note')->whereUuid('operationId');
         });
 
         Route::middleware('admin.role:super_admin')->group(function () {

@@ -7,6 +7,7 @@ use App\Models\AdminUser;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\Ticket;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -143,6 +144,94 @@ class AdminOutboundRetryTest extends TestCase
 
         $this->assertSame(1, FreshdeskOutboundOperation::query()
             ->where('operation_type', 'sync_sla')->where('state', 'ready')->count());
+    }
+
+    public function test_page_offers_to_add_a_missing_followup_note_again(): void
+    {
+        $op = $this->followupWithMissingNote();
+        $this->operation('create_followup_ticket', 'completed', ['remote_id' => '99002', 'payload' => ['note_body' => 'x']]);
+
+        $page = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)->get('/admin/outbound-operations?state=completed')->assertOk();
+
+        $page->assertSee('Thêm lại ghi chú');
+        $page->assertSee(route('admin.outbound.followup_note', $op->operation_id), false);
+        $this->assertSame(1, substr_count($page->getContent(), 'Thêm lại ghi chú liên kết vào ticket'));
+    }
+
+    public function test_missing_followup_note_is_added_once_and_the_marker_cleared(): void
+    {
+        $op = $this->followupWithMissingNote();
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('success');
+
+        $op = $op->fresh();
+        $this->assertArrayNotHasKey('link_note_error', $op->payload);
+        $this->assertNull($op->last_error);
+        Http::assertSentCount(1);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/tickets/99001/notes')
+            && $request['private'] === true
+            && $request['body'] === 'link note');
+        $this->assertSame(1, AdminAuditLog::query()->where('action', 'outbound.retry_followup_note')->count());
+
+        // A second click finds nothing left to add.
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('error');
+        Http::assertSentCount(1);
+    }
+
+    public function test_failed_note_retry_keeps_the_marker(): void
+    {
+        $op = $this->followupWithMissingNote();
+        Http::fake(['*' => Http::response(['message' => 'server error'], 500)]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('error');
+
+        $this->assertNotEmpty($op->fresh()->payload['link_note_error']);
+        $this->assertNotNull($op->fresh()->last_error);
+    }
+
+    public function test_note_retry_is_refused_for_other_operations_and_for_viewers(): void
+    {
+        $plain = $this->operation('create_followup_ticket', 'completed', [
+            'remote_id' => '99003',
+            'payload' => ['note_body' => 'link note'],
+        ]);
+        $failed = $this->operation('change_due_date', 'failed');
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+
+        foreach ([$plain, $failed] as $op) {
+            $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+                ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+                ->assertSessionHas('error');
+        }
+
+        $missing = $this->followupWithMissingNote();
+        $this->asAdmin(AdminUser::ROLE_VIEWER)
+            ->post("/admin/outbound-operations/{$missing->operation_id}/followup-note")
+            ->assertForbidden();
+
+        Http::assertNothingSent();
+    }
+
+    private function followupWithMissingNote(): FreshdeskOutboundOperation
+    {
+        config(['freshdesk.domain' => 'qa.freshdesk.test', 'freshdesk.api_key' => 'qa-key']);
+
+        return $this->operation('create_followup_ticket', 'completed', [
+            'remote_id' => '99001',
+            'last_error' => 'Ticket 99001 đã tạo nhưng chưa thêm được ghi chú liên kết.',
+            'payload' => [
+                'note_body' => 'link note',
+                'link_note_added' => true,
+                'link_note_error' => 'Ticket 99001 đã tạo nhưng chưa thêm được ghi chú liên kết.',
+            ],
+        ]);
     }
 
     private function asAdmin(string $role): self

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Exceptions\FreshdeskApiRateLimitExceededException;
 use App\Jobs\ExecuteFreshdeskOutboundOperationJob;
 use App\Models\FreshdeskGroup;
 use App\Models\FreshdeskOutboundOperation;
@@ -10,7 +11,9 @@ use App\Models\Ticket;
 use App\Models\TicketEvent;
 use App\Models\TicketSlaStage;
 use App\Models\TicketSlaStageMetric;
+use App\Services\FreshdeskApiRateLimiter;
 use App\Services\FreshdeskApiService;
+use App\Services\Sla\AppTimerSyncService;
 use App\Services\Sla\ReopenLifecycleService;
 use App\Services\Sla\RequesterRepliedHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -333,6 +336,162 @@ class ReopenLifecycleTest extends TestCase
         Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
             && str_ends_with($request->url(), '/tickets/99001')
             && $request['tags'] === ['L1']);
+    }
+
+    public function test_followup_retry_after_a_rate_limit_on_the_link_note_still_finishes_the_ticket(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
+        $this->reply($ticket, '2026-08-10T10:00:01Z');
+        $newTicket = Ticket::create([
+            'ticket_id' => 99001,
+            'status' => 'Open',
+            'priority' => 'Medium',
+            'fd_created_at' => '2026-08-10T10:00:10Z',
+        ]);
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
+
+        $this->freshdesk = function (Request $request) {
+            if ($request->method() === 'GET' && str_contains($request->url(), '/search/tickets')) {
+                return Http::response(['results' => [], 'total' => 0], 200);
+            }
+            if ($request->method() === 'POST' && str_ends_with($request->url(), '/api/v2/tickets')) {
+                return Http::response(['id' => 99001], 201);
+            }
+
+            return Http::response(['id' => 99001, 'tags' => [], 'success' => true], 200);
+        };
+
+        // The global token bucket is empty exactly when the link note is added.
+        $this->app->singleton(FreshdeskApiRateLimiter::class, fn () => new class extends FreshdeskApiRateLimiter
+        {
+            public int $noteAttempts = 0;
+
+            public function __construct() {}
+
+            public function acquire(string $action): void
+            {
+                if ($action === 'add_ticket_note' && $this->noteAttempts++ === 0) {
+                    throw new FreshdeskApiRateLimitExceededException(5, 50, 60, $action);
+                }
+            }
+        });
+
+        try {
+            $this->runClaimedOperation($operation, 'createFollowupTicket');
+            $this->fail('The first run should stop on the rate limit.');
+        } catch (FreshdeskApiRateLimitExceededException) {
+            // The worker puts the operation back to ready and retries it.
+        }
+
+        $this->runClaimedOperation($operation->fresh(), 'createFollowupTicket');
+
+        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/tickets/99001/notes'));
+        $this->assertSame($ticket->ticket_id, (int) $newTicket->fresh()->source_ticket_id);
+        $this->assertFalse($operation->fresh()->payload['finish_pending']);
+    }
+
+    public function test_followup_with_a_failed_link_note_completes_and_shows_the_error_for_the_operator(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
+        $this->reply($ticket, '2026-08-10T10:00:01Z');
+        $newTicket = Ticket::create([
+            'ticket_id' => 99001,
+            'status' => 'Open',
+            'priority' => 'Medium',
+            'fd_created_at' => '2026-08-10T10:00:10Z',
+        ]);
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
+
+        $this->freshdesk = function (Request $request) {
+            if ($request->method() === 'GET' && str_contains($request->url(), '/search/tickets')) {
+                return Http::response(['results' => [], 'total' => 0], 200);
+            }
+            if ($request->method() === 'POST' && str_ends_with($request->url(), '/api/v2/tickets')) {
+                return Http::response(['id' => 99001], 201);
+            }
+            if (str_ends_with($request->url(), '/tickets/99001/notes')) {
+                return Http::response(['message' => 'server error'], 500);
+            }
+
+            return Http::response(['id' => 99001, 'tags' => [], 'success' => true], 200);
+        };
+
+        $lease = (string) Str::uuid();
+        $operation->update(['state' => 'dispatched', 'lease_token' => $lease]);
+        (new ExecuteFreshdeskOutboundOperationJob(
+            $operation->operation_id,
+            $lease,
+            (int) $operation->generation,
+            (int) $operation->sync_epoch,
+            (int) $operation->operation_version
+        ))->handle(app(AppTimerSyncService::class), app(FreshdeskApiService::class));
+
+        $operation = $operation->fresh();
+        $this->assertSame('completed', $operation->state);
+        $this->assertSame('99001', $operation->remote_id);
+        $this->assertStringContainsString('99001', (string) $operation->last_error);
+        $this->assertNotEmpty($operation->payload['link_note_error']);
+        $this->assertSame($ticket->ticket_id, (int) $newTicket->fresh()->source_ticket_id);
+    }
+
+    public function test_followup_retry_after_a_rate_limit_on_the_old_ticket_update_does_not_repeat_the_note(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
+        $this->reply($ticket, '2026-08-10T10:00:01Z');
+        $newTicket = Ticket::create([
+            'ticket_id' => 99001,
+            'status' => 'Open',
+            'priority' => 'Medium',
+            'fd_created_at' => '2026-08-10T10:00:10Z',
+        ]);
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
+        // Freshdesk reopened the old ticket, so the finishing steps also put it back.
+        $operation->update(['payload' => [...$operation->payload, 'restore_status' => 5]]);
+
+        $this->freshdesk = function (Request $request) {
+            if ($request->method() === 'GET' && str_contains($request->url(), '/search/tickets')) {
+                return Http::response(['results' => [], 'total' => 0], 200);
+            }
+            if ($request->method() === 'POST' && str_ends_with($request->url(), '/api/v2/tickets')) {
+                return Http::response(['id' => 99001], 201);
+            }
+
+            return Http::response(['id' => 99001, 'tags' => [], 'success' => true], 200);
+        };
+
+        // The bucket runs dry on the first old-ticket update, after the note went out.
+        $this->app->singleton(FreshdeskApiRateLimiter::class, fn () => new class extends FreshdeskApiRateLimiter
+        {
+            public int $updateAttempts = 0;
+
+            public function __construct() {}
+
+            public function acquire(string $action): void
+            {
+                if ($action === 'update_ticket' && $this->updateAttempts++ === 0) {
+                    throw new FreshdeskApiRateLimitExceededException(5, 50, 60, $action);
+                }
+            }
+        });
+
+        try {
+            $this->runClaimedOperation($operation->fresh(), 'createFollowupTicket');
+            $this->fail('The first run should stop on the rate limit.');
+        } catch (FreshdeskApiRateLimitExceededException) {
+            // The worker puts the operation back to ready and retries it.
+        }
+
+        $this->runClaimedOperation($operation->fresh(), 'createFollowupTicket');
+
+        $notes = Http::recorded(fn (Request $request): bool => str_ends_with($request->url(), '/tickets/99001/notes'));
+        $this->assertCount(1, $notes);
+        Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
+            && str_ends_with($request->url(), '/tickets/'.$ticket->ticket_id)
+            && $request['status'] === 5);
+        $this->assertSame($ticket->ticket_id, (int) $newTicket->fresh()->source_ticket_id);
     }
 
     // -----------------------------------------------------------------

@@ -67,6 +67,14 @@
                                         <i class="fa-solid fa-rotate mr-1"></i> Sync lại ticket
                                     </button>
                                 </form>
+                            @elseif($op->state === 'completed' && $op->operation_type === 'create_followup_ticket' && ! empty($op->payload['link_note_error']))
+                                <form method="POST" action="{{ route('admin.outbound.followup_note', $op->operation_id) }}"
+                                    onsubmit="return confirm('Thêm lại ghi chú liên kết vào ticket {{ $op->remote_id }}?')">
+                                    @csrf
+                                    <button type="submit" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors">
+                                        <i class="fa-solid fa-note-sticky mr-1"></i> Thêm lại ghi chú
+                                    </button>
+                                </form>
                             @elseif(isset($retryableIds[$op->operation_id]))
                                 <form method="POST" action="{{ route('admin.outbound.retry', $op->operation_id) }}"
                                     onsubmit="return confirm('Chạy lại {{ $op->operation_type }} cho ticket {{ $op->ticket_id }}?')">

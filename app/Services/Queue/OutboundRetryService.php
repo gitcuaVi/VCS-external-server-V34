@@ -2,8 +2,11 @@
 
 namespace App\Services\Queue;
 
+use App\Exceptions\FreshdeskApiRateLimitExceededException;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\Ticket;
+use App\Services\FreshdeskApiService;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 
@@ -16,7 +19,59 @@ class OutboundRetryService
     /** Commands an operator may re-run one by one. */
     public const RETRYABLE_COMMANDS = ['change_due_date', 'change_group'];
 
-    public function __construct(private readonly FreshdeskOutboundService $outbound) {}
+    public function __construct(
+        private readonly FreshdeskOutboundService $outbound,
+        private readonly FreshdeskApiService $freshdesk
+    ) {}
+
+    /**
+     * Add the follow-up link note again on a follow-up ticket that was created
+     * without it. Sent once: the marker is cleared on success, and a lock keeps
+     * two clicks from adding the note twice.
+     */
+    public function retryFollowupNote(string $operationId): FreshdeskOutboundOperation
+    {
+        $operation = FreshdeskOutboundOperation::query()->find($operationId);
+        $payload = $operation?->payload ?? [];
+        if (! $operation
+            || $operation->operation_type !== 'create_followup_ticket'
+            || $operation->state !== 'completed'
+            || empty($payload['link_note_error'])
+            || empty($payload['note_body'])
+            || (int) $operation->remote_id <= 0) {
+            throw new InvalidArgumentException('Chỉ thêm lại được ghi chú của follow-up đã tạo nhưng còn thiếu ghi chú.');
+        }
+
+        $lock = Cache::lock("followup-note:{$operationId}", 60);
+        if (! $lock->get()) {
+            throw new InvalidArgumentException('Ghi chú đang được thêm, thử lại sau ít giây.');
+        }
+
+        try {
+            // Re-read under the lock: a click that ran just before may have finished.
+            $current = FreshdeskOutboundOperation::query()->findOrFail($operationId);
+            if (empty($current->payload['link_note_error'])) {
+                throw new InvalidArgumentException('Ghi chú đã được thêm.');
+            }
+
+            try {
+                $added = $this->freshdesk->addTicketNote((int) $current->remote_id, (string) $payload['note_body'], true);
+            } catch (FreshdeskApiRateLimitExceededException) {
+                throw new InvalidArgumentException('Freshdesk đang giới hạn tốc độ, thử lại sau ít phút.');
+            }
+            if (! $added) {
+                throw new InvalidArgumentException('Freshdesk vẫn từ chối thêm ghi chú, xem Nhật ký lỗi hệ thống.');
+            }
+
+            $remaining = $current->payload;
+            unset($remaining['link_note_error']);
+            $current->update(['payload' => $remaining, 'last_error' => null]);
+
+            return $current;
+        } finally {
+            $lock->release();
+        }
+    }
 
     /**
      * Queue a fresh sync_sla for the ticket. It pushes the latest DB state, so a
