@@ -4,34 +4,20 @@
 
 @section('content')
 <div class="space-y-6">
-    <div>
+    <div class="flex items-start justify-between gap-4">
+        <div>
         <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Vận hành</h1>
         <p class="text-xs text-slate-500 mt-1">
             Các thao tác server gửi lên Freshdesk. Thao tác <strong>failed</strong> đã ngừng gửi lại:
             "Sync lại ticket" tạo một lần đồng bộ SLA mới; "Chạy lại" tạo bản sao của lệnh đổi Due Date / Group.
         </p>
+        </div>
+        <a href="{{ route('admin.dashboard') }}" class="flex-shrink-0 text-xs font-semibold text-sky-600 hover:text-sky-800 whitespace-nowrap">
+            Xem tổng quan ở Dashboard &rarr;
+        </a>
     </div>
 
     @include('admin.partials.sync_tabs', ['active' => 'outbound'])
-
-    @php
-        $chips = [
-            ['state' => 'ready', 'label' => 'Chờ gửi', 'value' => $counts['waiting'], 'tone' => 'text-slate-900'],
-            ['state' => 'retrying', 'label' => 'Đang retry', 'value' => $counts['retrying'], 'tone' => $counts['retrying'] > 0 ? 'text-amber-600' : 'text-slate-900'],
-            ['state' => 'processing', 'label' => 'Đang xử lý', 'value' => $counts['running'], 'tone' => 'text-slate-900'],
-            ['state' => 'failed', 'label' => 'Failed', 'value' => $counts['failed'], 'tone' => $counts['failed'] > 0 ? 'text-rose-600' : 'text-slate-900'],
-            ['state' => 'completed', 'label' => 'Hoàn tất 24 giờ', 'value' => $counts['completed_24h'], 'tone' => 'text-emerald-600'],
-        ];
-    @endphp
-    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-        @foreach($chips as $chip)
-            <a href="{{ route('admin.outbound.index', ['state' => $chip['state']]) }}"
-                class="bg-white border rounded-xl px-4 py-3 shadow-xs transition-colors hover:border-sky-300 {{ $state === $chip['state'] ? 'border-sky-500' : 'border-slate-200/80' }}">
-                <span class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">{{ $chip['label'] }}</span>
-                <span class="block text-2xl font-extrabold font-mono mt-1 {{ $chip['tone'] }}">{{ $chip['value'] }}</span>
-            </a>
-        @endforeach
-    </div>
 
     <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
         <form action="{{ route('admin.outbound.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">

@@ -35,6 +35,16 @@ class AdminOutboundMonitorTest extends TestCase
         $this->assertSame(1, $counts['completed_24h']);
     }
 
+    public function test_the_operations_page_links_to_the_dashboard_instead_of_repeating_its_numbers(): void
+    {
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/outbound-operations')
+            ->assertOk()
+            ->assertSee('Xem tổng quan ở Dashboard')
+            ->assertSee(route('admin.dashboard'), false)
+            ->assertDontSee('Hoàn tất 24 giờ');
+    }
+
     public function test_retrying_filter_shows_attempts_and_next_try_time(): void
     {
         $this->operation(90002, 'sync_sla', 'ready', [

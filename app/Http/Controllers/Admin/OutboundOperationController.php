@@ -50,7 +50,6 @@ class OutboundOperationController extends Controller
             'state' => $state,
             'ticketId' => $filters['ticket_id'] ?? null,
             'states' => self::STATES,
-            'counts' => $this->monitor->stateCounts(),
             'retryableCommands' => OutboundRetryService::RETRYABLE_COMMANDS,
             'retryableIds' => $this->retry->retryableCommandIds($operations->items()),
         ]);
