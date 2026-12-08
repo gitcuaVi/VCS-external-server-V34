@@ -27,11 +27,6 @@ class OutboundOperationController extends Controller
      */
     public const STATES = ['failed', 'retrying', 'ready', 'dispatched', 'processing', 'completed', 'superseded', 'acknowledged'];
 
-    public const OPERATION_TYPES = [
-        'sync_sla', 'sync_priority_due', 'change_due_date', 'change_group',
-        'add_tag', 'reopen_ticket', 'create_followup_ticket',
-    ];
-
     public const BULK_ACTIONS = ['retry', 'ack', 'unack', 'stop'];
 
     private const GROUPS_PER_PAGE = 20;
@@ -48,8 +43,6 @@ class OutboundOperationController extends Controller
         $filters = $request->validate([
             'state' => ['nullable', 'in:'.implode(',', self::STATES)],
             'ticket_id' => ['nullable', 'integer', 'min:1'],
-            'type' => ['nullable', 'in:'.implode(',', self::OPERATION_TYPES)],
-            'kind' => ['nullable', 'in:permanent,transient,unknown'],
         ]);
         $state = $filters['state'] ?? 'failed';
 
@@ -63,8 +56,6 @@ class OutboundOperationController extends Controller
                     default => $query->where('state', $state),
                 }
             )
-            ->when($filters['type'] ?? null, fn ($query, $type) => $query->where('operation_type', $type))
-            ->when($filters['kind'] ?? null, fn ($query, $kind) => $query->ofErrorKind($kind))
             ->when($filters['ticket_id'] ?? null, fn ($query, $ticketId) => $query->where('ticket_id', $ticketId))
             ->orderByDesc('updated_at')
             ->paginate(50)
@@ -74,9 +65,6 @@ class OutboundOperationController extends Controller
             'operations' => $operations,
             'state' => $state,
             'ticketId' => $filters['ticket_id'] ?? null,
-            'type' => $filters['type'] ?? null,
-            'kind' => $filters['kind'] ?? null,
-            'types' => self::OPERATION_TYPES,
             'states' => self::STATES,
             'bulkLimit' => OutboundBulkService::MAX_SELECTION,
             'retryableCommands' => OutboundRetryService::RETRYABLE_COMMANDS,

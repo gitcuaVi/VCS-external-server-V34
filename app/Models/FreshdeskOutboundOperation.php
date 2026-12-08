@@ -40,25 +40,4 @@ class FreshdeskOutboundOperation extends Model
     {
         return $query->where('state', 'failed')->whereNull('acknowledged_at');
     }
-
-    /** Filter by the kind of error in last_error: 'transient', 'permanent' or 'unknown'. */
-    public function scopeOfErrorKind(Builder $query, string $kind): Builder
-    {
-        $transient = static function (Builder $inner): void {
-            foreach (self::TRANSIENT_STATUSES as $status) {
-                $inner->orWhere('last_error', 'like', "%status={$status}%");
-            }
-        };
-
-        return match ($kind) {
-            'transient' => $query->where($transient),
-            'permanent' => $query
-                ->where('last_error', 'like', '%status=%')
-                ->whereNot($transient),
-            'unknown' => $query->where(static function (Builder $inner): void {
-                $inner->whereNull('last_error')->orWhere('last_error', 'not like', '%status=%');
-            }),
-            default => $query,
-        };
-    }
 }

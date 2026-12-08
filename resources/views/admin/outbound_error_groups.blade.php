@@ -10,9 +10,9 @@
 
     @php
         $kinds = [
-            'permanent' => ['label' => 'Cố định', 'class' => 'bg-rose-50 border-rose-200 text-rose-700', 'hint' => 'Freshdesk từ chối hẳn, không tự hết. Chạy lại chỉ có ích sau khi sửa nguyên nhân.'],
-            'transient' => ['label' => 'Tạm thời', 'class' => 'bg-amber-50 border-amber-200 text-amber-700', 'hint' => 'Lỗi mạng hoặc Freshdesk quá tải, đã hết thời gian thử lại. Chạy lại thường thành công.'],
-            'unknown' => ['label' => 'Chưa rõ', 'class' => 'bg-slate-50 border-slate-200 text-slate-600', 'hint' => 'Thông báo lỗi không có mã HTTP.'],
+            'permanent' => ['label' => \App\Support\AdminLabels::ERROR_KINDS['permanent'], 'class' => 'bg-rose-50 border-rose-200 text-rose-700', 'hint' => 'Freshdesk từ chối hẳn, không tự hết. Chạy lại chỉ có ích sau khi sửa nguyên nhân.'],
+            'transient' => ['label' => \App\Support\AdminLabels::ERROR_KINDS['transient'], 'class' => 'bg-amber-50 border-amber-200 text-amber-700', 'hint' => 'Lỗi mạng hoặc Freshdesk quá tải, đã hết thời gian thử lại. Chạy lại thường thành công.'],
+            'unknown' => ['label' => \App\Support\AdminLabels::ERROR_KINDS['unknown'], 'class' => 'bg-slate-50 border-slate-200 text-slate-600', 'hint' => 'Thông báo lỗi không có mã HTTP.'],
         ];
     @endphp
 

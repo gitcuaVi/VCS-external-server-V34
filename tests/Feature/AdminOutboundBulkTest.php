@@ -184,23 +184,22 @@ class AdminOutboundBulkTest extends TestCase
         $this->assertNull($sync->fresh()->acknowledged_at);
     }
 
-    public function test_filters_by_operation_type_and_error_kind(): void
+    public function test_the_filter_bar_only_has_status_and_ticket(): void
     {
-        $this->operation('sync_sla', 'failed', ['last_error' => 'Freshdesk sync failed (status=405)', 'ticket_id' => 94010]);
-        $this->operation('sync_sla', 'failed', ['last_error' => 'Freshdesk sync failed (status=503)', 'ticket_id' => 94011]);
-        $this->operation('change_group', 'failed', ['last_error' => 'Freshdesk group failed (status=400)', 'ticket_id' => 94012]);
-        $this->operation('sync_sla', 'failed', ['last_error' => 'Ticket is not tracked', 'ticket_id' => 94013]);
+        $this->operation('sync_sla', 'failed', ['last_error' => 'status=400', 'ticket_id' => 94010]);
+        $this->operation('change_group', 'failed', ['last_error' => 'status=400', 'ticket_id' => 94012]);
         $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
 
-        $admin->get('/admin/outbound-operations?kind=permanent')
-            ->assertSee('94010')->assertSee('94012')->assertDontSee('94011')->assertDontSee('94013');
-        $admin->get('/admin/outbound-operations?kind=transient')
-            ->assertSee('94011')->assertDontSee('94010');
-        $admin->get('/admin/outbound-operations?kind=unknown')
-            ->assertSee('94013')->assertDontSee('94010');
-        $admin->get('/admin/outbound-operations?type=change_group')
+        $admin->get('/admin/outbound-operations')
+            ->assertOk()
+            ->assertSee('name="state"', false)
+            ->assertSee('name="ticket_id"', false)
+            ->assertDontSee('name="type"', false)
+            ->assertDontSee('name="kind"', false);
+
+        $admin->get('/admin/outbound-operations?ticket_id=94012')
             ->assertSee('94012')->assertDontSee('94010');
-        $admin->get('/admin/outbound-operations?type=drop_table')->assertSessionHasErrors('type');
+        $admin->get('/admin/outbound-operations?state=ready')->assertDontSee('94012');
     }
 
     public function test_the_full_error_and_payload_are_on_the_page_for_the_row_detail(): void

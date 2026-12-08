@@ -11,7 +11,18 @@ class AdminLabelsTest extends TestCase
 {
     public function test_every_operation_type_the_server_sends_has_a_name(): void
     {
-        foreach (\App\Http\Controllers\Admin\OutboundOperationController::OPERATION_TYPES as $code) {
+        $sent = array_merge(
+            [
+                \App\Services\Queue\FreshdeskOutboundService::SYNC_SLA,
+                \App\Services\Queue\FreshdeskOutboundService::SYNC_PRIORITY_DUE,
+                \App\Services\Queue\FreshdeskOutboundService::ADD_TAG,
+                \App\Services\Sla\ReopenLifecycleService::OPERATION_REOPEN,
+                \App\Services\Sla\ReopenLifecycleService::OPERATION_FOLLOWUP,
+            ],
+            \App\Services\Queue\OutboundRetryService::RETRYABLE_COMMANDS
+        );
+
+        foreach ($sent as $code) {
             $this->assertNotSame($code, AdminLabels::operation($code), "{$code} has no Vietnamese name");
         }
     }
@@ -45,7 +56,7 @@ class AdminLabelsTest extends TestCase
     {
         $visible = array_merge(
             AdminLabels::OPERATION_TYPES, AdminLabels::OPERATION_STATES, AdminLabels::EVENT_TYPES,
-            AdminLabels::EVENT_STATES, AdminLabels::QUEUE_STATES, AdminLabels::ERROR_KINDS, AdminLabels::ERROR_KIND_FILTER
+            AdminLabels::EVENT_STATES, AdminLabels::QUEUE_STATES, AdminLabels::ERROR_KINDS
         );
 
         foreach ($visible as $label) {
@@ -57,7 +68,6 @@ class AdminLabelsTest extends TestCase
     {
         foreach (['permanent', 'transient', 'unknown'] as $kind) {
             $this->assertArrayHasKey($kind, AdminLabels::ERROR_KINDS);
-            $this->assertArrayHasKey($kind, AdminLabels::ERROR_KIND_FILTER);
         }
         $this->assertContains(OutboundMonitorService::kind('status=405'), array_keys(AdminLabels::ERROR_KINDS));
     }

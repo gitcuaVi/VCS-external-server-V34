@@ -5,7 +5,6 @@
 @section('content')
 @php
     $fmt = fn ($value) => $value?->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y');
-    $kindLabels = \App\Support\AdminLabels::ERROR_KIND_FILTER;
     // Which bulk buttons make sense for the rows shown.
     $selectable = in_array($state, ['failed', 'retrying', 'ready', 'acknowledged'], true);
 @endphp
@@ -26,30 +25,12 @@
     @include('admin.partials.sync_tabs', ['active' => 'outbound'])
 
     <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
-        <form action="{{ route('admin.outbound.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-5 gap-3">
+        <form action="{{ route('admin.outbound.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
                 <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Trạng thái</label>
                 <select name="state" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
                     @foreach($states as $option)
                         <option value="{{ $option }}" @selected($state === $option)>{{ \App\Support\AdminLabels::operationState($option) }}</option>
-                    @endforeach
-                </select>
-            </div>
-            <div>
-                <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Loại lệnh</label>
-                <select name="type" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
-                    <option value="">Tất cả</option>
-                    @foreach($types as $option)
-                        <option value="{{ $option }}" @selected($type === $option)>{{ \App\Support\AdminLabels::operation($option) }}</option>
-                    @endforeach
-                </select>
-            </div>
-            <div>
-                <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Loại lỗi</label>
-                <select name="kind" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
-                    <option value="">Tất cả</option>
-                    @foreach($kindLabels as $value => $label)
-                        <option value="{{ $value }}" @selected($kind === $value)>{{ $label }}</option>
                     @endforeach
                 </select>
             </div>

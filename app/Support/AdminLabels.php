@@ -65,13 +65,6 @@ final class AdminLabels
         'unknown' => 'Chưa rõ',
     ];
 
-    /** Longer names for the filter list. */
-    public const ERROR_KIND_FILTER = [
-        'permanent' => 'Cố định (không tự hết)',
-        'transient' => 'Tạm thời (tự thử lại)',
-        'unknown' => 'Chưa phân loại',
-    ];
-
     public static function operation(?string $code): string
     {
         return self::OPERATION_TYPES[(string) $code] ?? (string) $code;
