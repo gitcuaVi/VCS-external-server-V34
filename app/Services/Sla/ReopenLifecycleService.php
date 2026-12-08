@@ -266,8 +266,9 @@ class ReopenLifecycleService
     }
 
     /**
-     * One action per reply, and one per End cycle: several replies sent before
-     * the first one took effect must not reopen twice or create two tickets.
+     * One action per reply. Reopen: also one per End cycle, so several replies
+     * sent before the first one took effect do not reopen twice. Follow-up: one
+     * new ticket per reply.
      */
     private function alreadyHandled(Ticket $ticket, TicketEvent $replyEvent, array $decision): bool
     {
@@ -284,12 +285,13 @@ class ReopenLifecycleService
             return true;
         }
 
+        // After the threshold the old ticket stays ended, so every reply is its own
+        // event and gets its own new ticket. Only a repeat of the same reply
+        // (duplicate webhook, retry) is skipped.
         return FreshdeskOutboundOperation::query()
             ->where('ticket_id', $ticket->ticket_id)
             ->where('operation_type', self::OPERATION_FOLLOWUP)
-            ->where(fn ($query) => $query
-                ->where('idempotency_key', "followup:{$replyEvent->id}")
-                ->orWhere('created_at', '>=', $endedAt))
+            ->where('idempotency_key', "followup:{$replyEvent->id}")
             ->whereNotIn('state', ['failed', 'superseded'])
             ->exists();
     }

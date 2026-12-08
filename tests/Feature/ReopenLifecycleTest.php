@@ -162,6 +162,32 @@ class ReopenLifecycleTest extends TestCase
         $this->assertSame(1, FreshdeskOutboundOperation::query()->where('operation_type', 'reopen_ticket')->count());
     }
 
+    public function test_each_reply_after_seven_days_creates_its_own_new_ticket(): void
+    {
+        $ticket = $this->closedTicket();
+
+        $first = $this->reply($ticket, '2026-08-10T10:00:01Z');
+        $second = $this->reply($ticket->fresh(), '2026-08-10T10:05:00Z');
+
+        $this->assertSame(ReopenLifecycleService::ACTION_FOLLOWUP, $first);
+        $this->assertSame(ReopenLifecycleService::ACTION_FOLLOWUP, $second);
+        $this->assertSame(2, FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->count());
+        $this->assertSame(0, FreshdeskOutboundOperation::query()->where('operation_type', 'reopen_ticket')->count());
+    }
+
+    public function test_the_same_reply_after_seven_days_creates_only_one_new_ticket(): void
+    {
+        $ticket = $this->closedTicket();
+        $event = $this->replyEvent($ticket, '2026-08-10T10:00:01Z');
+        $service = app(ReopenLifecycleService::class);
+
+        $service->handleRequesterReply($ticket, $event);
+        $repeat = $service->handleRequesterReply($ticket->fresh(), $event);
+
+        $this->assertSame(ReopenLifecycleService::ACTION_NONE, $repeat);
+        $this->assertSame(1, FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->count());
+    }
+
     public function test_the_same_reply_event_is_handled_once(): void
     {
         $ticket = $this->closedTicket();
