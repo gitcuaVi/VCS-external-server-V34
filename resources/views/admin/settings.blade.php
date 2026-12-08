@@ -15,24 +15,15 @@
                 <h2 class="px-5 py-3 bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600 uppercase tracking-wider">{{ $groupName }}</h2>
                 <div class="divide-y divide-slate-100">
                     @foreach($rows as $row)
-                        <div class="px-5 py-4 grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+                        <div class="px-5 py-3 grid grid-cols-1 lg:grid-cols-3 gap-3 items-center">
                             <div class="lg:col-span-2">
-                                <label for="s-{{ $loop->parent->index }}-{{ $loop->index }}" class="text-sm font-semibold text-slate-900">{{ $row['label'] }}</label>
+                                <label for="s-{{ $loop->parent->index }}-{{ $loop->index }}" title="{{ $row['help'] }}" class="text-sm font-semibold text-slate-900">{{ $row['label'] }}</label>
                                 @if($row['overridden'])
                                     <span class="ml-2 inline-flex items-center rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-[10px] font-bold px-2 py-0.5">Đã ghi đè</span>
+                                    @if($row['updated_by'])
+                                        <p class="text-[11px] text-slate-400 mt-1 font-mono">sửa bởi {{ $row['updated_by'] }}</p>
+                                    @endif
                                 @endif
-                                <p class="text-xs text-slate-500 mt-1">{{ $row['help'] }}</p>
-                                <p class="text-[11px] text-slate-400 mt-1 font-mono">
-                                    Mặc định (.env):
-                                    @if($row['type'] === 'bool')
-                                        {{ $row['default'] ? 'Bật' : 'Tắt' }}
-                                    @else
-                                        {{ $row['default'] === null ? '(trống)' : $row['default'] }}{{ isset($row['unit']) ? ' '.$row['unit'] : '' }}
-                                    @endif
-                                    @if($row['overridden'] && $row['updated_by'])
-                                        · sửa bởi {{ $row['updated_by'] }}
-                                    @endif
-                                </p>
                             </div>
                             <div class="flex items-center space-x-2">
                                 @if($row['type'] === 'bool')
