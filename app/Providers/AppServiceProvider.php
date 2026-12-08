@@ -7,6 +7,7 @@ use App\Models\TicketSyncSuspension;
 use App\Services\Settings\RuntimeSettingsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
@@ -34,6 +35,9 @@ class AppServiceProvider extends ServiceProvider
         if (str_starts_with((string) config('app.url'), 'https://')) {
             URL::forceScheme('https');
         }
+
+        // One pagination bar for every admin list, always visible (see the view).
+        Paginator::defaultView('admin.partials.pagination');
 
         $this->configureApiRateLimits();
         $this->applyRuntimeSettings();

@@ -77,6 +77,45 @@ class AdminOutboundMonitorTest extends TestCase
         $this->assertSame(1, $groups[1]['ticket_count']);
     }
 
+    public function test_the_pagination_bar_is_always_shown_even_for_one_page_or_none(): void
+    {
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->get('/admin/outbound-operations')
+            ->assertOk()
+            ->assertSee('Hiển thị 0 - 0 trên tổng số', false)
+            ->assertSee('Trang 1 / 1');
+
+        foreach ([90201, 90202, 90203] as $ticketId) {
+            $this->operation($ticketId, 'sync_sla', 'failed', ['last_error' => 'status=400']);
+        }
+        $admin->get('/admin/outbound-operations')
+            ->assertSee('Hiển thị 1 - 3 trên tổng số', false)
+            ->assertSee('Trang 1 / 1');
+        $admin->get('/admin/blocked-tickets')->assertSee('Hiển thị 0 - 0 trên tổng số', false);
+        $admin->get('/admin/ticket-sync-suspensions')->assertSee('Trang 1 / 1');
+        $admin->get('/admin/outbound-operations/error-groups')->assertSee('Hiển thị 1 - 1 trên tổng số', false);
+    }
+
+    public function test_the_pagination_bar_shows_the_range_and_links_between_pages(): void
+    {
+        foreach (range(1, 55) as $i) {
+            $this->operation(90300 + $i, 'sync_sla', 'failed', ['last_error' => 'status=400']);
+        }
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->get('/admin/outbound-operations')
+            ->assertSee('Hiển thị 1 - 50 trên tổng số', false)
+            ->assertSee('Trang 1 / 2')
+            ->assertSee('rel="next"', false)
+            ->assertDontSee('rel="prev"', false);
+        $admin->get('/admin/outbound-operations?page=2')
+            ->assertSee('Hiển thị 51 - 55 trên tổng số', false)
+            ->assertSee('Trang 2 / 2')
+            ->assertSee('rel="prev"', false)
+            ->assertDontSee('rel="next"', false);
+    }
+
     public function test_the_error_group_page_is_paged_twenty_groups_at_a_time(): void
     {
         foreach (range(1, 25) as $i) {

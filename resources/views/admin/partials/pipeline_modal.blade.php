@@ -33,20 +33,23 @@
                     <p class="text-[11px] text-slate-400 leading-relaxed max-w-[200px] mx-auto">Bước này hiện không có mục nào cần xử lý.</p>
                 </div>
                 <div id="pipeline-list" class="space-y-2 font-mono text-xs"></div>
-                <div id="pipeline-footer" class="hidden mt-3 pt-3 border-t border-slate-200 space-y-2 text-[11px] text-slate-500">
-                    <div id="pipeline-pager" class="flex items-center justify-between">
-                        <button type="button" id="pipeline-prev" onclick="goToPipelinePage(-1)" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
-                            <i class="fa-solid fa-chevron-left mr-1"></i> Trước
-                        </button>
-                        <span id="pipeline-page" class="font-mono font-bold text-slate-700"></span>
-                        <button type="button" id="pipeline-next" onclick="goToPipelinePage(1)" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
-                            Sau <i class="fa-solid fa-chevron-right ml-1"></i>
-                        </button>
-                    </div>
-                    <div class="flex items-center justify-between">
+                <div id="pipeline-footer" class="hidden mt-3 pt-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-2">
+                    <div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
                         <span id="pipeline-count"></span>
+                        <span class="inline-flex items-center gap-2">
+                            <button type="button" id="pipeline-prev" onclick="goToPipelinePage(-1)" aria-label="Trang trước" class="text-slate-500 hover:text-sky-600 disabled:text-slate-300 disabled:cursor-not-allowed">
+                                <i class="fa-solid fa-caret-left text-base"></i>
+                            </button>
+                            <span id="pipeline-page"></span>
+                            <button type="button" id="pipeline-next" onclick="goToPipelinePage(1)" aria-label="Trang sau" class="text-slate-500 hover:text-sky-600 disabled:text-slate-300 disabled:cursor-not-allowed">
+                                <i class="fa-solid fa-caret-right text-base"></i>
+                            </button>
+                        </span>
+                    </div>
+                    <div class="text-right">
                         <a id="pipeline-more" href="#" class="font-semibold text-sky-600 hover:text-sky-800">Mở trang đầy đủ &rarr;</a>
                     </div>
+                </div>            </div>
                 </div>
             </div>
 
@@ -233,6 +236,7 @@
                 }
                 pipelineState.page = data.page;
                 pipelineState.lastPage = data.last_page;
+                renderPipelineFooter(data);
 
                 if (data.items.length === 0) {
                     empty.classList.remove('hidden');
@@ -241,15 +245,6 @@
                 }
 
                 data.items.forEach(item => list.appendChild(buildPipelineCard(item)));
-                document.getElementById('pipeline-count').textContent = `Hiện ${data.shown} / ${data.total} mục`;
-                document.getElementById('pipeline-page').textContent = `Trang ${data.page} / ${data.last_page}`;
-                document.getElementById('pipeline-prev').disabled = data.page <= 1;
-                document.getElementById('pipeline-next').disabled = data.page >= data.last_page;
-                document.getElementById('pipeline-pager').classList.toggle('hidden', data.last_page <= 1);
-                const more = document.getElementById('pipeline-more');
-                more.classList.toggle('hidden', !data.more_url);
-                more.href = data.more_url || '#';
-                footer.classList.remove('hidden');
 
                 const selected = data.items.find(item => item.key === selectedKey);
                 if (selected) {
@@ -272,6 +267,23 @@
                 `;
                 empty.classList.remove('hidden');
             });
+    }
+
+    // "Hiển thị 1 - 50 trên tổng số 55  ◀ Trang 1 / 2 ▶", shown even when there is a single page.
+    function renderPipelineFooter(data) {
+        const from = data.total === 0 ? 0 : (data.page - 1) * data.per_page + 1;
+        const to = data.total === 0 ? 0 : from + data.shown - 1;
+        const lastPage = Math.max(1, data.last_page);
+        document.getElementById('pipeline-count').innerHTML =
+            `Hiển thị ${from} - ${to} trên tổng số <strong class="text-slate-800">${data.total}</strong>`;
+        document.getElementById('pipeline-page').textContent = `Trang ${data.page} / ${lastPage}`;
+        document.getElementById('pipeline-prev').disabled = data.page <= 1;
+        document.getElementById('pipeline-next').disabled = data.page >= lastPage;
+
+        const more = document.getElementById('pipeline-more');
+        more.parentElement.classList.toggle('hidden', !data.more_url);
+        more.href = data.more_url || '#';
+        document.getElementById('pipeline-footer').classList.remove('hidden');
     }
 
     function goToPipelinePage(step) {

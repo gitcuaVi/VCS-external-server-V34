@@ -30,7 +30,8 @@
         </form>
     </div>
 
-    <div class="bg-white border border-slate-200/80 rounded-xl shadow-xs overflow-x-auto">
+    <div class="bg-white border border-slate-200/80 rounded-xl shadow-xs">
+        <div class="overflow-x-auto">
         <table class="min-w-full text-xs">
             <thead class="bg-slate-50 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <tr>
@@ -70,8 +71,8 @@
                 @endforelse
             </tbody>
         </table>
+        </div>
+        {{ $suspensions->links() }}
     </div>
-
-    <div>{{ $suspensions->links() }}</div>
 </div>
 @endsection
