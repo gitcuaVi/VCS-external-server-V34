@@ -45,7 +45,7 @@ class PipelineRowPresenter
      * @param  object  $row  one row of TicketUnblockService::blockedTickets()
      * @return array<string, mixed>
      */
-    public function blockedTicket(object $row): array
+    public function blockedTicket(object $row, bool $canAct = true): array
     {
         $detail = [
             'Ticket' => $row->ticket_id,
@@ -56,7 +56,7 @@ class PipelineRowPresenter
         ];
 
         $actions = [];
-        if (! $row->replay_locked) {
+        if ($canAct && ! $row->replay_locked) {
             $actions[] = [
                 'label' => 'Thử lại',
                 'icon' => 'fa-rotate-right',
@@ -82,7 +82,7 @@ class PipelineRowPresenter
      * @param  array<string, true>  $retryableIds  see OutboundRetryService::retryableCommandIds()
      * @return array<string, mixed>
      */
-    public function operation(FreshdeskOutboundOperation $operation, array $retryableIds, array $suspendedTickets = []): array
+    public function operation(FreshdeskOutboundOperation $operation, array $retryableIds, array $suspendedTickets = [], bool $canAct = true): array
     {
         $suspended = isset($suspendedTickets[(int) $operation->ticket_id]);
         $retrying = $operation->state === 'ready' && $operation->last_error !== null;
@@ -107,11 +107,13 @@ class PipelineRowPresenter
                 ? 'Lần '.$operation->attempt_count.' · thử tiếp '.$this->time($operation->available_at)
                 : 'Cập nhật '.$this->time($operation->updated_at),
             'badge' => $this->badge($state['label'], $state['tone']),
-            'detail' => $this->detail($detail, $operation->last_error, $operation->payload),
-            'actions' => $suspended
-                ? [$this->resumeAction((int) $operation->ticket_id)]
-                : $this->operationActions($operation, $retryableIds),
-            'note' => $this->operationNote($operation, $retryableIds, $suspended),
+            'detail' => $this->detail($detail, $operation->last_error, $canAct ? $operation->payload : null),
+            'actions' => match (true) {
+                ! $canAct => [],
+                $suspended => [$this->resumeAction((int) $operation->ticket_id)],
+                default => $this->operationActions($operation, $retryableIds),
+            },
+            'note' => $this->operationNote($operation, $retryableIds, $suspended, $canAct),
         ];
     }
 
@@ -120,10 +122,15 @@ class PipelineRowPresenter
      *
      * @param  array<string, true>  $retryableIds
      */
-    private function operationNote(FreshdeskOutboundOperation $operation, array $retryableIds, bool $suspended): ?string
+    private function operationNote(FreshdeskOutboundOperation $operation, array $retryableIds, bool $suspended, bool $canAct): ?string
     {
         if ($suspended) {
-            return 'Ticket đang ngừng đồng bộ nên mọi lệnh gửi lên Freshdesk bị bỏ qua. Bật lại đồng bộ để gửi.';
+            return 'Ticket đang ngừng đồng bộ nên mọi lệnh gửi lên Freshdesk bị bỏ qua.'
+                .($canAct ? ' Bật lại đồng bộ để gửi.' : '');
+        }
+
+        if (! $canAct) {
+            return null;
         }
 
         if ($operation->state === 'failed'
@@ -161,7 +168,7 @@ class PipelineRowPresenter
     }
 
     /** @return array<string, mixed> */
-    public function suspension(TicketSyncSuspension $suspension): array
+    public function suspension(TicketSyncSuspension $suspension, bool $canAct = true): array
     {
         $detail = [
             'Ticket' => $suspension->ticket_id,
@@ -177,13 +184,13 @@ class PipelineRowPresenter
             'subtitle' => Str::limit((string) $suspension->reason, 70),
             'badge' => $this->badge('ngừng', 'amber'),
             'detail' => $this->detail($detail, $suspension->reason),
-            'actions' => [[
+            'actions' => $canAct ? [[
                 'label' => 'Bật lại',
                 'icon' => 'fa-play',
                 'tone' => 'emerald',
                 'url' => route('admin.suspended.resume', $suspension->ticket_id),
                 'confirm' => "Bật lại đồng bộ ticket {$suspension->ticket_id}? Hệ thống sẽ gửi một lần sync SLA.",
-            ]],
+            ]] : [],
         ];
     }
 

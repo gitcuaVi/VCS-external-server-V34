@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AdminUser;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\TicketEvent;
 use App\Models\TicketSyncSuspension;
@@ -11,14 +12,20 @@ use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
 use App\Services\Queue\TicketUnblockService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 /**
  * Rows behind the dashboard's "Tính toán SLA" and "Cập nhật lên Freshdesk" popups.
- * Answers JSON; the actions listed on each row post to the existing admin routes.
+ *
+ * Every signed-in admin may watch. Only super_admin and sla_manager get the action
+ * buttons, the payload and the links to the management pages; the routes the
+ * buttons post to are guarded by the role middleware as well.
  */
 class PipelineController extends Controller
 {
     private const LIMIT = 50;
+
+    private const ACTION_ROLES = [AdminUser::ROLE_SUPER_ADMIN, AdminUser::ROLE_SLA_MANAGER];
 
     public function __construct(
         private readonly TicketUnblockService $unblocker,
@@ -26,16 +33,22 @@ class PipelineController extends Controller
         private readonly PipelineRowPresenter $presenter,
     ) {}
 
-    public function rows(string $step, string $tab): JsonResponse
+    public function rows(Request $request, string $step, string $tab): JsonResponse
     {
-        [$items, $total, $moreUrl] = $step === 'logic' ? $this->logicRows($tab) : $this->outboundRows($tab);
+        $admin = $request->attributes->get('admin_user');
+        $canAct = $admin instanceof AdminUser && $admin->hasAnyRole(self::ACTION_ROLES);
+
+        [$items, $total, $moreUrl] = $step === 'logic'
+            ? $this->logicRows($tab, $canAct)
+            : $this->outboundRows($tab, $canAct);
 
         return response()->json([
             'items' => $items,
             'shown' => count($items),
             'total' => $total,
-            'more_url' => $moreUrl,
-            'tab_actions' => $step === 'outbound' && $tab === 'failed' && $total > 0 ? [[
+            'more_url' => $canAct ? $moreUrl : null,
+            'can_act' => $canAct,
+            'tab_actions' => $canAct && $step === 'outbound' && $tab === 'failed' && $total > 0 ? [[
                 'label' => 'Chạy lại tất cả',
                 'icon' => 'fa-play',
                 'tone' => 'amber',
@@ -47,13 +60,13 @@ class PipelineController extends Controller
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: int, 2: string} */
-    private function logicRows(string $tab): array
+    private function logicRows(string $tab, bool $canAct): array
     {
         if ($tab === 'blocked') {
             $blocked = $this->unblocker->blockedTickets(null, self::LIMIT);
 
             return [
-                array_map(fn (object $row): array => $this->presenter->blockedTicket($row), $blocked->items()),
+                array_map(fn (object $row): array => $this->presenter->blockedTicket($row, $canAct), $blocked->items()),
                 $blocked->total(),
                 route('admin.blocked.index'),
             ];
@@ -70,14 +83,14 @@ class PipelineController extends Controller
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: int, 2: string} */
-    private function outboundRows(string $tab): array
+    private function outboundRows(string $tab, bool $canAct): array
     {
         if ($tab === 'suspended') {
             $query = TicketSyncSuspension::query()->orderByDesc('suspended_at');
 
             return [
                 $query->clone()->limit(self::LIMIT)->get()
-                    ->map(fn (TicketSyncSuspension $row): array => $this->presenter->suspension($row))->all(),
+                    ->map(fn (TicketSyncSuspension $row): array => $this->presenter->suspension($row, $canAct))->all(),
                 $query->count(),
                 route('admin.suspended.index'),
             ];
@@ -95,7 +108,7 @@ class PipelineController extends Controller
         };
 
         $operations = $query->clone()->limit(self::LIMIT)->get();
-        $retryableIds = $this->retry->retryableCommandIds($operations);
+        $retryableIds = $canAct ? $this->retry->retryableCommandIds($operations) : [];
         $suspendedTickets = TicketSyncSuspension::query()
             ->whereIn('ticket_id', $operations->pluck('ticket_id')->unique()->all())
             ->pluck('ticket_id')
@@ -104,7 +117,7 @@ class PipelineController extends Controller
         $state = ['waiting' => 'ready', 'retrying' => 'retrying', 'running' => 'processing', 'completed' => 'completed'][$tab] ?? 'failed';
 
         return [
-            $operations->map(fn (FreshdeskOutboundOperation $operation): array => $this->presenter->operation($operation, $retryableIds, $suspendedTickets))->all(),
+            $operations->map(fn (FreshdeskOutboundOperation $operation): array => $this->presenter->operation($operation, $retryableIds, $suspendedTickets, $canAct))->all(),
             $query->clone()->reorder()->count(),
             route('admin.outbound.index', ['state' => $state]),
         ];

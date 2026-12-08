@@ -56,7 +56,13 @@
                         <i class="fa-solid fa-list-check text-2xl"></i>
                     </div>
                     <h4 class="text-sm font-bold text-slate-800 mb-1">Chi tiết và thao tác</h4>
-                    <p class="text-xs text-slate-500 text-center max-w-sm leading-relaxed">Chọn một mục từ danh sách bên trái để xem chi tiết lỗi và chạy thao tác Dừng hoặc Thử lại.</p>
+                    <p class="text-xs text-slate-500 text-center max-w-sm leading-relaxed">
+                        @if($canManage)
+                            Chọn một mục từ danh sách bên trái để xem chi tiết lỗi và chạy thao tác Dừng hoặc Thử lại.
+                        @else
+                            Chọn một mục từ danh sách bên trái để xem chi tiết. Tài khoản của bạn chỉ có quyền giám sát.
+                        @endif
+                    </p>
                 </div>
                 <pre id="pipeline-detail" class="hidden flex-1 p-5 bg-slate-950 text-emerald-300 rounded-xl border border-slate-800 text-xs font-mono overflow-x-auto whitespace-pre-wrap leading-relaxed shadow-lg"></pre>
             </div>
@@ -215,7 +221,9 @@
 
                 data.items.forEach(item => list.appendChild(buildPipelineCard(item)));
                 document.getElementById('pipeline-count').textContent = `Hiện ${data.shown} / ${data.total} mục`;
-                document.getElementById('pipeline-more').href = data.more_url;
+                const more = document.getElementById('pipeline-more');
+                more.classList.toggle('hidden', !data.more_url);
+                more.href = data.more_url || '#';
                 footer.classList.remove('hidden');
 
                 const selected = data.items.find(item => item.key === selectedKey);

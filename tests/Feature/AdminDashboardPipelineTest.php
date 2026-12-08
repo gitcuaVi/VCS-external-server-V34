@@ -53,7 +53,7 @@ class AdminDashboardPipelineTest extends TestCase
             ->assertSee("openPipelineModal('outbound', 'failed')", false);
     }
 
-    public function test_viewer_sees_the_numbers_without_links_to_manager_pages(): void
+    public function test_viewer_can_open_the_popups_but_is_told_it_is_watch_only(): void
     {
         $this->ticket(91001);
         $this->event(91001, 'failed');
@@ -63,8 +63,8 @@ class AdminDashboardPipelineTest extends TestCase
             ->assertOk()
             ->assertSee('Tính toán SLA')
             ->assertSee('Cập nhật lên Freshdesk')
-            ->assertDontSee('id="pipeline-modal"', false)
-            ->assertDontSee('openPipelineModal', false);
+            ->assertSee('id="pipeline-modal"', false)
+            ->assertSee('chỉ có quyền giám sát');
     }
 
     private function ticket(int $ticketId): void

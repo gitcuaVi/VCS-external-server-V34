@@ -38,6 +38,11 @@ Route::prefix('admin')->group(function () {
         Route::get('/sla-policies', [AdminSlaPolicyWebController::class, 'index'])->name('admin.sla-policies.index');
         Route::get('/sla-policies/{policy}/history', [AdminSlaPolicyWebController::class, 'history'])->name('admin.sla-policies.history')->whereNumber('policy');
 
+        // Watching is open to every signed-in admin; the action buttons inside it are not (see PipelineController).
+        Route::get('/pipeline/{step}/{tab}', [PipelineController::class, 'rows'])
+            ->name('admin.pipeline.rows')
+            ->where(['step' => 'logic|outbound', 'tab' => 'pending|queued|processing|blocked|waiting|retrying|running|failed|suspended|completed']);
+
         Route::middleware('admin.role:super_admin,sla_manager')->group(function () {
             // Logs and raw spool payloads contain ticket/customer data: not for viewers.
             Route::get('/system-logs', [LogMonitorController::class, 'systemLogs'])->name('admin.system_logs');
@@ -55,10 +60,6 @@ Route::prefix('admin')->group(function () {
             Route::post('/outbound-operations/{operationId}/retry', [OutboundOperationController::class, 'retryOperation'])->name('admin.outbound.retry')->whereUuid('operationId');
             Route::post('/outbound-operations/{operationId}/stop', [OutboundOperationController::class, 'stopOperation'])->name('admin.outbound.stop')->whereUuid('operationId');
             Route::post('/outbound-operations/{operationId}/followup-note', [OutboundOperationController::class, 'retryFollowupNote'])->name('admin.outbound.followup_note')->whereUuid('operationId');
-
-            Route::get('/pipeline/{step}/{tab}', [PipelineController::class, 'rows'])
-                ->name('admin.pipeline.rows')
-                ->where(['step' => 'logic|outbound', 'tab' => 'pending|queued|processing|blocked|waiting|retrying|running|failed|suspended|completed']);
 
             Route::get('/ticket-sync-suspensions', [TicketSyncSuspensionController::class, 'index'])->name('admin.suspended.index');
             Route::post('/ticket-sync-suspensions', [TicketSyncSuspensionController::class, 'store'])->name('admin.suspended.store');

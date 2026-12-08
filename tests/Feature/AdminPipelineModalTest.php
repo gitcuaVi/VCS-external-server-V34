@@ -24,10 +24,42 @@ class AdminPipelineModalTest extends TestCase
         Ticket::create(['ticket_id' => self::TICKET, 'status' => 'Open', 'priority' => 'High', 'fd_created_at' => '2026-11-20T08:00:00Z']);
     }
 
-    public function test_only_managers_can_load_popup_rows(): void
+    public function test_every_signed_in_admin_can_watch_but_only_managers_get_actions(): void
     {
-        $this->asAdmin(AdminUser::ROLE_VIEWER)->get('/admin/pipeline/outbound/failed')->assertForbidden();
-        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)->get('/admin/pipeline/outbound/failed')->assertOk();
+        $this->operation('sync_sla', 'failed', ['last_error' => 'status=400', 'payload' => ['secret' => 'customer@example.test']]);
+
+        $viewer = $this->asAdmin(AdminUser::ROLE_VIEWER)->getJson('/admin/pipeline/outbound/failed')
+            ->assertOk()
+            ->assertJsonPath('can_act', false)
+            ->assertJsonPath('more_url', null)
+            ->assertJsonPath('tab_actions', [])
+            ->assertJsonPath('items.0.actions', []);
+        $this->assertStringNotContainsString('customer@example.test', $viewer->json('items.0.detail'));
+        $this->assertStringContainsString('status=400', $viewer->json('items.0.detail'));
+
+        $manager = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)->getJson('/admin/pipeline/outbound/failed')
+            ->assertOk()
+            ->assertJsonPath('can_act', true);
+        $this->assertStringContainsString('customer@example.test', $manager->json('items.0.detail'));
+        $this->assertNotEmpty($manager->json('items.0.actions'));
+    }
+
+    public function test_a_viewer_sees_no_buttons_on_any_tab(): void
+    {
+        $this->event('failed', ['last_error' => 'boom']);
+        $this->outbox('blocked');
+        $this->operation('sync_sla', 'ready');
+        app(\App\Services\Queue\TicketSyncSuspensionService::class)->suspend(self::TICKET, 'spam', 405, 'test');
+        $viewer = $this->asAdmin(AdminUser::ROLE_VIEWER);
+
+        $viewer->getJson('/admin/pipeline/logic/blocked')->assertOk()->assertJsonPath('items.0.actions', []);
+        $viewer->getJson('/admin/pipeline/outbound/waiting')->assertOk()->assertJsonPath('items.0.actions', []);
+        $viewer->getJson('/admin/pipeline/outbound/suspended')->assertOk()->assertJsonPath('items.0.actions', []);
+    }
+
+    public function test_guests_cannot_load_popup_rows(): void
+    {
+        $this->getJson('/admin/pipeline/outbound/failed')->assertUnauthorized();
     }
 
     public function test_unknown_step_or_tab_is_not_found(): void
