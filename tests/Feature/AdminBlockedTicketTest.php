@@ -55,6 +55,23 @@ class AdminBlockedTicketTest extends TestCase
             ->assertSee('Gỡ chặn');
     }
 
+    public function test_both_sync_views_share_one_tab_bar_with_the_blocked_count(): void
+    {
+        $this->event('failed');
+        $this->event('failed');
+        $this->outbox('blocked');
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->get('/admin/outbound-operations')
+            ->assertOk()
+            ->assertSee('Lệnh gửi Freshdesk')
+            ->assertSee('Ticket bị chặn');
+        $admin->get('/admin/blocked-tickets')
+            ->assertOk()
+            ->assertSee('Lệnh gửi Freshdesk')
+            ->assertSee('Ticket bị chặn');
+    }
+
     public function test_page_is_empty_when_nothing_is_blocked(): void
     {
         $this->event('processed');

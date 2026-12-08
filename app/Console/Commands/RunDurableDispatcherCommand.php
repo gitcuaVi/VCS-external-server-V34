@@ -6,6 +6,7 @@ use App\Services\Queue\DispatchResult;
 use App\Services\Queue\FreshdeskOutboundDispatcher;
 use App\Services\Queue\FreshdeskSpoolDispatcher;
 use App\Services\Queue\TicketLogicOutboxDispatcher;
+use App\Services\Settings\RuntimeSettingsService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -29,6 +30,7 @@ class RunDurableDispatcherCommand extends Command
         FreshdeskSpoolDispatcher $spool,
         TicketLogicOutboxDispatcher $logic,
         FreshdeskOutboundDispatcher $outbound,
+        RuntimeSettingsService $settings,
     ): int {
         $startedAt = microtime(true);
         $backoffs = $this->backoffSchedule(max(1, (int) $this->option('max-backoff')));
@@ -41,6 +43,9 @@ class RunDurableDispatcherCommand extends Command
         $this->info('Durable dispatcher started.');
 
         do {
+            // This process lives up to an hour: pick up settings changed in the admin UI.
+            $settings->apply();
+
             $results = [
                 $this->runStep('freshdesk-spool', fn () => $spool->dispatch($spoolLimit)),
                 $this->runStep('ticket-logic-outbox', fn () => $logic->dispatch($logicLimit)),

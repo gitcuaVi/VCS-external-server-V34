@@ -12,6 +12,8 @@
         </p>
     </div>
 
+    @include('admin.partials.sync_tabs', ['active' => 'outbound'])
+
     <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
         <form action="{{ route('admin.outbound.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>

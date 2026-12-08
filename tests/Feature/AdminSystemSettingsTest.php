@@ -6,6 +6,7 @@ use App\Models\AdminAuditLog;
 use App\Models\AdminUser;
 use App\Models\SystemSetting;
 use App\Services\Settings\RuntimeSettingsService;
+use App\Services\Settings\SettingsRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -120,6 +121,25 @@ class AdminSystemSettingsTest extends TestCase
         $this->assertSame(4, config(self::RETRY_WINDOW));
         $this->assertSame(0, SystemSetting::query()->count());
         $this->assertSame(1, AdminAuditLog::query()->where('action', 'settings.reset')->count());
+    }
+
+    public function test_every_listed_setting_exists_in_config_and_is_saveable(): void
+    {
+        $admin = $this->asAdmin(AdminUser::ROLE_SUPER_ADMIN);
+        $payload = [];
+
+        foreach (SettingsRegistry::definitions() as $key => $definition) {
+            $this->assertNotNull(config($key) ?? ($definition['type'] === 'nullable_int' ? 0 : null), "{$key} is missing from config");
+            $payload[$key] = config($key);
+        }
+
+        // Submitting the current values changes nothing and is accepted.
+        $admin->put('/admin/settings', ['settings' => array_map(
+            static fn ($value) => is_bool($value) ? (int) $value : $value,
+            $payload
+        )])->assertSessionHas('success');
+
+        $this->assertSame(0, SystemSetting::query()->count());
     }
 
     public function test_worker_picks_up_a_stored_override_without_restart(): void

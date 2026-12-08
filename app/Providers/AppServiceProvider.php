@@ -2,11 +2,13 @@
 
 namespace App\Providers;
 
+use App\Models\TicketEvent;
 use App\Services\Settings\RuntimeSettingsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
@@ -34,6 +36,13 @@ class AppServiceProvider extends ServiceProvider
 
         $this->configureApiRateLimits();
         $this->applyRuntimeSettings();
+
+        View::composer('admin.partials.sync_tabs', static function ($view): void {
+            $view->with('blockedTicketCount', TicketEvent::query()
+                ->where('status', TicketEvent::STATUS_FAILED)
+                ->distinct()
+                ->count('ticket_id'));
+        });
     }
 
     /**
