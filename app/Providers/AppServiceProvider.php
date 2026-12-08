@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use App\Models\TicketEvent;
+use App\Models\TicketSyncSuspension;
 use App\Services\Settings\RuntimeSettingsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
@@ -42,6 +43,7 @@ class AppServiceProvider extends ServiceProvider
                 ->where('status', TicketEvent::STATUS_FAILED)
                 ->distinct()
                 ->count('ticket_id'));
+            $view->with('suspendedTicketCount', TicketSyncSuspension::query()->count());
         });
     }
 

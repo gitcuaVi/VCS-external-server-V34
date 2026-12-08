@@ -9,8 +9,10 @@ use App\Exceptions\UncertainFreshdeskOutcomeException;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\Ticket;
 use App\Models\TicketLogicOutbox;
+use App\Models\TicketSyncSuspension;
 use App\Services\FreshdeskApiService;
 use App\Services\Queue\FreshdeskOutboundService;
+use App\Services\Queue\TicketSyncSuspensionService;
 use App\Services\RocketChatService;
 use App\Services\Sla\AppTimerSyncService;
 use App\Services\Sla\TimerService;
@@ -80,6 +82,19 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
                 ->exists();
             if ($replayActive) {
                 $this->deferClaim('Outbound operation blocked by replay.', 30);
+
+                return;
+            }
+
+            // Freshdesk refuses this ticket for good (or an admin stopped it): no API call at all.
+            if (TicketSyncSuspension::query()->whereKey($operation->ticket_id)->exists()) {
+                $this->updateClaimed([
+                    'state' => 'superseded',
+                    'completed_at' => now(),
+                    'lease_token' => null,
+                    'visibility_at' => null,
+                    'last_error' => 'Ticket đang ngừng đồng bộ.',
+                ]);
 
                 return;
             }
@@ -179,6 +194,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         } catch (FreshdeskPermanentApiException $exception) {
             $this->markFailed($exception->getMessage());
             $this->alertFailedPriorityDue($operation, $exception);
+            $this->suspendTicketIfRefused($operation, $exception);
             Log::warning('Freshdesk outbound operation failed permanently', [
                 ...$this->outboundContext($operation),
                 'status' => $exception->status,
@@ -699,6 +715,24 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     private function marker(): string
     {
         return self::MARKER_PREFIX.substr(str_replace('-', '', $this->operationId), 0, 20);
+    }
+
+    /** A 404 / 405 on the ticket itself means every later update would fail the same way. */
+    private function suspendTicketIfRefused(
+        FreshdeskOutboundOperation $operation,
+        FreshdeskPermanentApiException $exception
+    ): void {
+        $suspensions = app(TicketSyncSuspensionService::class);
+        if (! $suspensions->shouldSuspendAfter($operation->operation_type, $exception->status)) {
+            return;
+        }
+
+        $suspensions->suspend(
+            (int) $operation->ticket_id,
+            "Freshdesk trả {$exception->status} khi {$operation->operation_type}",
+            $exception->status,
+            TicketSyncSuspensionService::SYSTEM
+        );
     }
 
     /**

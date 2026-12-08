@@ -7,6 +7,7 @@ use App\Models\FreshdeskOutboundOperation;
 use App\Services\AdminAuditService;
 use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -14,6 +15,8 @@ use InvalidArgumentException;
 
 class OutboundOperationController extends Controller
 {
+    use RespondsToAdminActions;
+
     /** 'retrying' is not a stored state: a 'ready' operation that already failed once. */
     public const STATES = ['failed', 'retrying', 'ready', 'dispatched', 'processing', 'completed', 'superseded'];
 
@@ -87,12 +90,35 @@ class OutboundOperationController extends Controller
         return back()->with('success', $message);
     }
 
-    public function resyncTicket(Request $request, int $ticketId): RedirectResponse
+    public function stopOperation(Request $request, string $operationId): RedirectResponse|JsonResponse
+    {
+        try {
+            $operation = $this->retry->stopOperation(
+                $operationId,
+                (string) $request->session()->get('admin_username', 'unknown')
+            );
+        } catch (InvalidArgumentException $exception) {
+            return $this->actionResult($request, false, $exception->getMessage());
+        }
+
+        $this->audit->record(
+            $request,
+            'outbound.stop',
+            'ticket',
+            (int) $operation->ticket_id,
+            ['operation_id' => $operationId],
+            ['operation_type' => $operation->operation_type]
+        );
+
+        return $this->actionResult($request, true, "Đã dừng {$operation->operation_type} của ticket {$operation->ticket_id}. Lệnh nằm trong danh sách Failed, có thể chạy lại.");
+    }
+
+    public function resyncTicket(Request $request, int $ticketId): RedirectResponse|JsonResponse
     {
         try {
             $operation = $this->retry->resyncTicket($ticketId);
         } catch (InvalidArgumentException $exception) {
-            return back()->with('error', $exception->getMessage());
+            return $this->actionResult($request, false, $exception->getMessage());
         }
 
         $this->audit->record(
@@ -104,7 +130,7 @@ class OutboundOperationController extends Controller
             ['operation_id' => $operation->operation_id]
         );
 
-        return back()->with('success', "Đã xếp lịch sync lại ticket {$ticketId}.");
+        return $this->actionResult($request, true, "Đã xếp lịch sync lại ticket {$ticketId}.");
     }
 
     public function retryFollowupNote(Request $request, string $operationId): RedirectResponse
@@ -127,12 +153,12 @@ class OutboundOperationController extends Controller
         return back()->with('success', "Đã thêm lại ghi chú liên kết vào ticket {$operation->remote_id}.");
     }
 
-    public function retryOperation(Request $request, string $operationId): RedirectResponse
+    public function retryOperation(Request $request, string $operationId): RedirectResponse|JsonResponse
     {
         try {
             $operation = $this->retry->retryCommand($operationId);
         } catch (InvalidArgumentException $exception) {
-            return back()->with('error', $exception->getMessage());
+            return $this->actionResult($request, false, $exception->getMessage());
         }
 
         $this->audit->record(
@@ -144,6 +170,6 @@ class OutboundOperationController extends Controller
             ['operation_id' => $operation->operation_id, 'operation_type' => $operation->operation_type]
         );
 
-        return back()->with('success', "Đã xếp lịch chạy lại {$operation->operation_type} cho ticket {$operation->ticket_id}.");
+        return $this->actionResult($request, true, "Đã xếp lịch chạy lại {$operation->operation_type} cho ticket {$operation->ticket_id}.");
     }
 }

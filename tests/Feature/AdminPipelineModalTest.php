@@ -1,0 +1,199 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AdminAuditLog;
+use App\Models\AdminUser;
+use App\Models\FreshdeskOutboundOperation;
+use App\Models\Ticket;
+use App\Models\TicketEvent;
+use App\Models\TicketLogicOutbox;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+class AdminPipelineModalTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const TICKET = 92001;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Ticket::create(['ticket_id' => self::TICKET, 'status' => 'Open', 'priority' => 'High', 'fd_created_at' => '2026-11-20T08:00:00Z']);
+    }
+
+    public function test_only_managers_can_load_popup_rows(): void
+    {
+        $this->asAdmin(AdminUser::ROLE_VIEWER)->get('/admin/pipeline/outbound/failed')->assertForbidden();
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)->get('/admin/pipeline/outbound/failed')->assertOk();
+    }
+
+    public function test_unknown_step_or_tab_is_not_found(): void
+    {
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->get('/admin/pipeline/other/failed')->assertNotFound();
+        $admin->get('/admin/pipeline/outbound/completed')->assertNotFound();
+    }
+
+    public function test_logic_tabs_list_unfinished_events_without_any_action(): void
+    {
+        $this->event('pending', ['event_type' => 'status_changed']);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/pipeline/logic/pending')
+            ->assertOk()
+            ->assertSee((string) self::TICKET)
+            ->assertSee('status_changed')
+            ->assertDontSee('data-post', false);
+    }
+
+    public function test_blocked_tab_offers_retry_for_the_ticket(): void
+    {
+        $this->event('failed', ['last_error' => 'boom']);
+        $this->outbox('blocked');
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/pipeline/logic/blocked')
+            ->assertOk()
+            ->assertSee('boom')
+            ->assertSee(route('admin.blocked.unblock', self::TICKET), false)
+            ->assertSee('Thử lại');
+    }
+
+    public function test_outbound_tabs_show_the_right_action_per_state(): void
+    {
+        $waiting = $this->operation('sync_sla', 'ready');
+        $failed = $this->operation('sync_sla', 'failed', ['last_error' => 'status=405']);
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->get('/admin/pipeline/outbound/waiting')
+            ->assertSee(route('admin.outbound.stop', $waiting->operation_id), false)
+            ->assertSee('Dừng');
+        $admin->get('/admin/pipeline/outbound/failed')
+            ->assertSee(route('admin.outbound.resync', self::TICKET), false)
+            ->assertDontSee(route('admin.outbound.stop', $failed->operation_id), false);
+    }
+
+    public function test_stopping_a_waiting_operation_marks_it_failed_and_audits(): void
+    {
+        $operation = $this->operation('sync_sla', 'ready', ['last_error' => 'status=503', 'attempt_count' => 3]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->postJson('/admin/outbound-operations/'.$operation->operation_id.'/stop')
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $fresh = $operation->fresh();
+        $this->assertSame('failed', $fresh->state);
+        $this->assertStringContainsString('Dừng thủ công', (string) $fresh->last_error);
+        $this->assertNotNull($fresh->completed_at);
+        $this->assertSame(1, AdminAuditLog::query()->where('action', 'outbound.stop')->count());
+    }
+
+    public function test_an_operation_already_sent_to_a_worker_cannot_be_stopped(): void
+    {
+        $operation = $this->operation('sync_sla', 'processing');
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->postJson('/admin/outbound-operations/'.$operation->operation_id.'/stop')
+            ->assertStatus(422)
+            ->assertJson(['ok' => false]);
+
+        $this->assertSame('processing', $operation->fresh()->state);
+        $this->assertSame(0, AdminAuditLog::query()->where('action', 'outbound.stop')->count());
+    }
+
+    public function test_viewer_cannot_stop_an_operation(): void
+    {
+        $operation = $this->operation('sync_sla', 'ready');
+
+        $this->asAdmin(AdminUser::ROLE_VIEWER)
+            ->postJson('/admin/outbound-operations/'.$operation->operation_id.'/stop')
+            ->assertForbidden();
+
+        $this->assertSame('ready', $operation->fresh()->state);
+    }
+
+    public function test_retry_actions_answer_json_for_the_popup_and_redirect_for_forms(): void
+    {
+        $this->event('failed');
+        $this->outbox('blocked');
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->postJson('/admin/blocked-tickets/'.self::TICKET.'/unblock')->assertOk()->assertJson(['ok' => true]);
+        $admin->postJson('/admin/blocked-tickets/'.self::TICKET.'/unblock')->assertStatus(422)->assertJson(['ok' => false]);
+
+        $admin->from('/admin/blocked-tickets')
+            ->post('/admin/outbound-operations/tickets/'.self::TICKET.'/resync')
+            ->assertRedirect('/admin/blocked-tickets')
+            ->assertSessionHas('success');
+    }
+
+    private function event(string $status, array $overrides = []): TicketEvent
+    {
+        return TicketEvent::create(array_merge([
+            'ticket_id' => self::TICKET,
+            'idempotency_key' => 'pipe-test:'.Str::uuid(),
+            'event_type' => TicketEvent::EVENT_STATUS_CHANGED,
+            'event_data' => ['ticket_data' => []],
+            'field_changes' => [],
+            'status' => $status,
+            'event_timestamp' => '2026-12-07T10:00:00Z',
+            'received_at' => '2026-12-07T10:00:00Z',
+            'logic_generation' => 1,
+        ], $overrides));
+    }
+
+    private function outbox(string $state): TicketLogicOutbox
+    {
+        return TicketLogicOutbox::create([
+            'ticket_id' => self::TICKET,
+            'state' => $state,
+            'dispatch_kind' => 'normal',
+            'requested_generation' => 1,
+            'acked_generation' => 0,
+            'sync_epoch' => 0,
+            'available_at' => now()->subMinute(),
+        ]);
+    }
+
+    private function operation(string $type, string $state, array $overrides = []): FreshdeskOutboundOperation
+    {
+        return FreshdeskOutboundOperation::create(array_merge([
+            'operation_id' => (string) Str::uuid(),
+            'idempotency_key' => "{$type}:pipe-test:".Str::uuid(),
+            'ticket_id' => self::TICKET,
+            'operation_type' => $type,
+            'coalesce_key' => $type,
+            'generation' => 0,
+            'sync_epoch' => 0,
+            'operation_version' => 1,
+            'payload' => [],
+            'state' => $state,
+            'attempt_count' => 1,
+            'available_at' => now(),
+        ], $overrides));
+    }
+
+    private function asAdmin(string $role): self
+    {
+        $admin = AdminUser::create([
+            'name' => "QA {$role}",
+            'username' => "qa_{$role}_".Str::random(6),
+            'email' => Str::random(8).'@example.test',
+            'password' => 'secret-password',
+            'role' => $role,
+            'is_active' => true,
+        ]);
+
+        return $this->withSession([
+            'admin_logged_in' => true,
+            'admin_user_id' => $admin->id,
+            'admin_username' => $admin->username,
+            'admin_role' => $role,
+        ]);
+    }
+}

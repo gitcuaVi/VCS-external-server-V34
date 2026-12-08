@@ -5,6 +5,7 @@ namespace App\Services\Queue;
 use App\Exceptions\FreshdeskApiRateLimitExceededException;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\Ticket;
+use App\Models\TicketSyncSuspension;
 use App\Services\FreshdeskApiService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
@@ -74,6 +75,32 @@ class OutboundRetryService
     }
 
     /**
+     * Stop an operation that has not been sent yet (waiting or waiting to retry).
+     * It ends as 'failed' with the reason, so it shows in the failed list and can
+     * be re-run from there. Operations already handed to a worker are refused:
+     * their outcome at Freshdesk can no longer be undone from here.
+     */
+    public function stopOperation(string $operationId, string $actor): FreshdeskOutboundOperation
+    {
+        $stopped = FreshdeskOutboundOperation::query()
+            ->whereKey($operationId)
+            ->where('state', 'ready')
+            ->update([
+                'state' => 'failed',
+                'completed_at' => now(),
+                'lease_token' => null,
+                'visibility_at' => null,
+                'last_error' => "Dừng thủ công bởi {$actor}",
+            ]);
+
+        if ($stopped !== 1) {
+            throw new InvalidArgumentException('Chỉ dừng được lệnh đang chờ gửi. Lệnh này đã được gửi đi hoặc không còn tồn tại.');
+        }
+
+        return FreshdeskOutboundOperation::query()->findOrFail($operationId);
+    }
+
+    /**
      * Queue a fresh sync_sla for the ticket. It pushes the latest DB state, so a
      * single new operation replaces every failed or waiting sync of that ticket.
      */
@@ -82,6 +109,7 @@ class OutboundRetryService
         if (! Ticket::query()->where('ticket_id', $ticketId)->exists()) {
             throw new InvalidArgumentException("Ticket {$ticketId} không có trong hệ thống.");
         }
+        $this->refuseWhenSuspended($ticketId);
 
         return $this->outbound->enqueueCommand(
             $ticketId,
@@ -111,6 +139,7 @@ class OutboundRetryService
         if (! $this->isLatestCommand($operation)) {
             throw new InvalidArgumentException('Đã có lệnh mới hơn cùng loại, không chạy lại lệnh cũ.');
         }
+        $this->refuseWhenSuspended((int) $operation->ticket_id);
 
         return FreshdeskOutboundOperation::query()->create([
             'operation_id' => (string) Str::uuid(),
@@ -125,6 +154,13 @@ class OutboundRetryService
             'state' => 'ready',
             'available_at' => now(),
         ]);
+    }
+
+    private function refuseWhenSuspended(int $ticketId): void
+    {
+        if (TicketSyncSuspension::query()->whereKey($ticketId)->exists()) {
+            throw new InvalidArgumentException("Ticket {$ticketId} đang ngừng đồng bộ. Bật lại ở tab Ngừng đồng bộ trước.");
+        }
     }
 
     /**

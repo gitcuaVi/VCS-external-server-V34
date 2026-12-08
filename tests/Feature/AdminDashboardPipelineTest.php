@@ -48,8 +48,9 @@ class AdminDashboardPipelineTest extends TestCase
             ->assertSee('Tính toán SLA')
             ->assertSee('Cập nhật lên Freshdesk')
             ->assertSee('Ticket bị chặn')
-            ->assertSee(route('admin.blocked.index'), false)
-            ->assertSee(route('admin.outbound.groups'), false);
+            ->assertSee('id="pipeline-modal"', false)
+            ->assertSee("openPipelineModal('logic', 'blocked')", false)
+            ->assertSee("openPipelineModal('outbound', 'failed')", false);
     }
 
     public function test_viewer_sees_the_numbers_without_links_to_manager_pages(): void
@@ -62,8 +63,8 @@ class AdminDashboardPipelineTest extends TestCase
             ->assertOk()
             ->assertSee('Tính toán SLA')
             ->assertSee('Cập nhật lên Freshdesk')
-            ->assertDontSee(route('admin.blocked.index'), false)
-            ->assertDontSee(route('admin.outbound.index'), false);
+            ->assertDontSee('id="pipeline-modal"', false)
+            ->assertDontSee('openPipelineModal', false);
     }
 
     private function ticket(int $ticketId): void

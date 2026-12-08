@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Services\AdminAuditService;
 use App\Services\Queue\TicketUnblockService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -12,6 +13,8 @@ use InvalidArgumentException;
 
 class BlockedTicketController extends Controller
 {
+    use RespondsToAdminActions;
+
     public function __construct(
         private readonly TicketUnblockService $unblocker,
         private readonly AdminAuditService $audit,
@@ -29,12 +32,12 @@ class BlockedTicketController extends Controller
         ]);
     }
 
-    public function unblock(Request $request, int $ticketId): RedirectResponse
+    public function unblock(Request $request, int $ticketId): RedirectResponse|JsonResponse
     {
         try {
             $resetEvents = $this->unblocker->unblock($ticketId);
         } catch (InvalidArgumentException $exception) {
-            return back()->with('error', $exception->getMessage());
+            return $this->actionResult($request, false, $exception->getMessage());
         }
 
         $this->audit->record(
@@ -46,6 +49,6 @@ class BlockedTicketController extends Controller
             ['events_reset' => $resetEvents]
         );
 
-        return back()->with('success', "Đã gỡ chặn ticket {$ticketId}: {$resetEvents} event sẽ được xử lý lại trong vòng một phút.");
+        return $this->actionResult($request, true, "Đã gỡ chặn ticket {$ticketId}: {$resetEvents} event sẽ được xử lý lại trong vòng một phút.");
     }
 }

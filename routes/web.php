@@ -6,7 +6,10 @@ use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\BlockedTicketController;
 use App\Http\Controllers\Admin\LogMonitorController;
 use App\Http\Controllers\Admin\OutboundOperationController;
+use App\Http\Controllers\Admin\PipelineController;
+use App\Http\Controllers\Admin\SystemLogCleanupController;
 use App\Http\Controllers\Admin\SystemSettingsController;
+use App\Http\Controllers\Admin\TicketSyncSuspensionController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -49,7 +52,16 @@ Route::prefix('admin')->group(function () {
             Route::post('/outbound-operations/error-groups/{groupId}/retry', [OutboundOperationController::class, 'retryErrorGroup'])->name('admin.outbound.groups.retry')->where('groupId', '[0-9a-f]{16}');
             Route::post('/outbound-operations/tickets/{ticketId}/resync', [OutboundOperationController::class, 'resyncTicket'])->name('admin.outbound.resync')->whereNumber('ticketId');
             Route::post('/outbound-operations/{operationId}/retry', [OutboundOperationController::class, 'retryOperation'])->name('admin.outbound.retry')->whereUuid('operationId');
+            Route::post('/outbound-operations/{operationId}/stop', [OutboundOperationController::class, 'stopOperation'])->name('admin.outbound.stop')->whereUuid('operationId');
             Route::post('/outbound-operations/{operationId}/followup-note', [OutboundOperationController::class, 'retryFollowupNote'])->name('admin.outbound.followup_note')->whereUuid('operationId');
+
+            Route::get('/pipeline/{step}/{tab}', [PipelineController::class, 'rows'])
+                ->name('admin.pipeline.rows')
+                ->where(['step' => 'logic|outbound', 'tab' => 'pending|queued|processing|blocked|waiting|retrying|running|failed|suspended']);
+
+            Route::get('/ticket-sync-suspensions', [TicketSyncSuspensionController::class, 'index'])->name('admin.suspended.index');
+            Route::post('/ticket-sync-suspensions', [TicketSyncSuspensionController::class, 'store'])->name('admin.suspended.store');
+            Route::post('/ticket-sync-suspensions/{ticketId}/resume', [TicketSyncSuspensionController::class, 'resume'])->name('admin.suspended.resume')->whereNumber('ticketId');
 
             Route::get('/blocked-tickets', [BlockedTicketController::class, 'index'])->name('admin.blocked.index');
             Route::post('/blocked-tickets/{ticketId}/unblock', [BlockedTicketController::class, 'unblock'])->name('admin.blocked.unblock')->whereNumber('ticketId');
@@ -62,6 +74,9 @@ Route::prefix('admin')->group(function () {
             Route::delete('/users/{user}', [AdminUserController::class, 'destroy'])->name('admin.users.destroy')->whereNumber('user');
 
             // Changes behaviour of the whole system (feature flags, retry limits): super_admin only.
+            Route::post('/system-logs/delete', [SystemLogCleanupController::class, 'deleteFile'])->name('admin.system_logs.delete');
+            Route::post('/system-logs/purge', [SystemLogCleanupController::class, 'purgeOlderThan'])->name('admin.system_logs.purge');
+
             Route::get('/settings', [SystemSettingsController::class, 'index'])->name('admin.settings.index');
             Route::put('/settings', [SystemSettingsController::class, 'update'])->name('admin.settings.update');
             Route::post('/settings/reset', [SystemSettingsController::class, 'reset'])->name('admin.settings.reset');

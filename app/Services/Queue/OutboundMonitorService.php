@@ -3,6 +3,7 @@
 namespace App\Services\Queue;
 
 use App\Models\FreshdeskOutboundOperation;
+use App\Models\TicketSyncSuspension;
 use Illuminate\Support\Collection;
 use InvalidArgumentException;
 
@@ -24,7 +25,7 @@ class OutboundMonitorService
     public function __construct(private readonly OutboundRetryService $retry) {}
 
     /**
-     * @return array{waiting: int, retrying: int, running: int, failed: int, completed_24h: int}
+     * @return array{waiting: int, retrying: int, running: int, failed: int, suspended: int, completed_24h: int}
      */
     public function stateCounts(): array
     {
@@ -43,6 +44,7 @@ class OutboundMonitorService
             'retrying' => (int) ($counts->retrying ?? 0),
             'running' => (int) ($counts->running ?? 0),
             'failed' => (int) ($counts->failed ?? 0),
+            'suspended' => TicketSyncSuspension::query()->count(),
             'completed_24h' => FreshdeskOutboundOperation::query()
                 ->where('state', 'completed')
                 ->where('completed_at', '>=', now()->subDay())

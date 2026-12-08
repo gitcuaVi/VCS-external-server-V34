@@ -69,8 +69,58 @@
                         <span class="hidden sm:inline">Tải tệp log</span>
                     </a>
                 @endif
+
+                @if(session('admin_role') === 'super_admin')
+                    <button type="button" onclick="document.getElementById('log-cleanup-panel').classList.toggle('hidden')"
+                        class="flex items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3.5 py-2 text-xs font-semibold text-rose-700 shadow-xs transition-colors hover:bg-rose-50">
+                        <i class="fa-solid fa-trash-can"></i>
+                        <span class="hidden sm:inline">Xoá log</span>
+                    </button>
+                @endif
             </div>
         </div>
+
+        @if(session('admin_role') === 'super_admin')
+            @php
+                $selectedDeletable = $latestTimestamp
+                    && \Illuminate\Support\Carbon::parse($latestTimestamp)->lt(now()->subHours(\App\Services\Admin\SystemLogCleaner::ACTIVE_HOURS));
+            @endphp
+            <div id="log-cleanup-panel" class="hidden rounded-xl border border-rose-200 bg-white p-4 shadow-xs">
+                <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <form method="POST" action="{{ route('admin.system_logs.delete') }}" class="flex items-center justify-between gap-3"
+                        onsubmit="return confirm('Xoá hẳn file log {{ $selectedFile }}? Không khôi phục được.')">
+                        @csrf
+                        <input type="hidden" name="file" value="{{ $selectedFile }}">
+                        <div class="min-w-0">
+                            <div class="text-xs font-bold text-slate-800">Xoá file đang xem</div>
+                            <div class="truncate font-mono text-[11px] text-slate-500">{{ $selectedFile ?? '—' }}</div>
+                            @if($selectedFile && ! $selectedDeletable)
+                                <div class="text-[11px] text-amber-600">File ghi trong 24 giờ qua, chưa xoá được.</div>
+                            @endif
+                        </div>
+                        <button type="submit" @disabled(! $selectedFile || ! $selectedDeletable)
+                            class="whitespace-nowrap rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40">
+                            Xoá file
+                        </button>
+                    </form>
+
+                    <form method="POST" action="{{ route('admin.system_logs.purge') }}" class="flex items-center justify-between gap-3"
+                        onsubmit="return confirm('Xoá hẳn mọi file log cũ hơn ' + this.days.value + ' ngày? Không khôi phục được.')">
+                        @csrf
+                        <div>
+                            <div class="text-xs font-bold text-slate-800">Xoá log cũ</div>
+                            <label class="text-[11px] text-slate-500">Cũ hơn
+                                <input type="number" name="days" value="30" min="{{ \App\Services\Admin\SystemLogCleaner::MIN_AGE_DAYS }}" max="{{ \App\Services\Admin\SystemLogCleaner::MAX_AGE_DAYS }}"
+                                    class="mx-1 w-16 rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500"> ngày
+                            </label>
+                        </div>
+                        <button type="submit" class="whitespace-nowrap rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700">
+                            Xoá log cũ
+                        </button>
+                    </form>
+                </div>
+            </div>
+        @endif
 
         @if($sourceIsStale)
             <div class="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-800">
