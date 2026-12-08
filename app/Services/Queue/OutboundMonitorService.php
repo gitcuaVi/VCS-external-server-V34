@@ -164,6 +164,37 @@ class OutboundMonitorService
         return ['queued' => $queued, 'skipped' => $skipped, 'capped' => $capped];
     }
 
+    /**
+     * Re-run every failed operation, group by group, until the per-click limit.
+     * Suspended tickets and tickets with a newer command are skipped, as in retryGroup().
+     *
+     * @return array{queued: int, skipped: int, capped: bool}
+     */
+    public function retryAllFailed(): array
+    {
+        $total = ['queued' => 0, 'skipped' => 0, 'capped' => false];
+
+        foreach ($this->errorGroups() as $group) {
+            if ($total['queued'] >= self::BULK_RETRY_LIMIT) {
+                $total['capped'] = true;
+
+                break;
+            }
+
+            try {
+                $result = $this->retryGroup($group['id']);
+            } catch (InvalidArgumentException) {
+                continue;
+            }
+
+            $total['queued'] += $result['queued'];
+            $total['skipped'] += $result['skipped'];
+            $total['capped'] = $total['capped'] || $result['capped'];
+        }
+
+        return $total;
+    }
+
     public static function groupId(string $operationType, string $signature): string
     {
         return substr(sha1($operationType.'|'.$signature), 0, 16);

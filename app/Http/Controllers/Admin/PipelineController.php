@@ -7,6 +7,7 @@ use App\Models\FreshdeskOutboundOperation;
 use App\Models\TicketEvent;
 use App\Models\TicketSyncSuspension;
 use App\Services\Admin\PipelineRowPresenter;
+use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
 use App\Services\Queue\TicketUnblockService;
 use Illuminate\Http\JsonResponse;
@@ -34,6 +35,14 @@ class PipelineController extends Controller
             'shown' => count($items),
             'total' => $total,
             'more_url' => $moreUrl,
+            'tab_actions' => $step === 'outbound' && $tab === 'failed' && $total > 0 ? [[
+                'label' => 'Chạy lại tất cả',
+                'icon' => 'fa-play',
+                'tone' => 'amber',
+                'url' => route('admin.outbound.retry_all'),
+                'confirm' => 'Chạy lại mọi lệnh failed (tối đa '.OutboundMonitorService::BULK_RETRY_LIMIT.' ticket mỗi lần)? '
+                    .'Lỗi vĩnh viễn như 400 sẽ lại failed nếu chưa sửa nguyên nhân. Ticket ngừng đồng bộ bị bỏ qua.',
+            ]] : [],
         ]);
     }
 
@@ -87,10 +96,15 @@ class PipelineController extends Controller
 
         $operations = $query->clone()->limit(self::LIMIT)->get();
         $retryableIds = $this->retry->retryableCommandIds($operations);
+        $suspendedTickets = TicketSyncSuspension::query()
+            ->whereIn('ticket_id', $operations->pluck('ticket_id')->unique()->all())
+            ->pluck('ticket_id')
+            ->mapWithKeys(fn ($ticketId): array => [(int) $ticketId => true])
+            ->all();
         $state = ['waiting' => 'ready', 'retrying' => 'retrying', 'running' => 'processing', 'completed' => 'completed'][$tab] ?? 'failed';
 
         return [
-            $operations->map(fn (FreshdeskOutboundOperation $operation): array => $this->presenter->operation($operation, $retryableIds))->all(),
+            $operations->map(fn (FreshdeskOutboundOperation $operation): array => $this->presenter->operation($operation, $retryableIds, $suspendedTickets))->all(),
             $query->clone()->reorder()->count(),
             route('admin.outbound.index', ['state' => $state]),
         ];

@@ -5,6 +5,7 @@ namespace App\Services\Admin;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\TicketEvent;
 use App\Models\TicketSyncSuspension;
+use App\Services\Queue\OutboundRetryService;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
@@ -81,8 +82,9 @@ class PipelineRowPresenter
      * @param  array<string, true>  $retryableIds  see OutboundRetryService::retryableCommandIds()
      * @return array<string, mixed>
      */
-    public function operation(FreshdeskOutboundOperation $operation, array $retryableIds): array
+    public function operation(FreshdeskOutboundOperation $operation, array $retryableIds, array $suspendedTickets = []): array
     {
+        $suspended = isset($suspendedTickets[(int) $operation->ticket_id]);
         $retrying = $operation->state === 'ready' && $operation->last_error !== null;
         $detail = [
             'Ticket' => $operation->ticket_id,
@@ -106,7 +108,55 @@ class PipelineRowPresenter
                 : 'Cập nhật '.$this->time($operation->updated_at),
             'badge' => $this->badge($state['label'], $state['tone']),
             'detail' => $this->detail($detail, $operation->last_error, $operation->payload),
-            'actions' => $this->operationActions($operation, $retryableIds),
+            'actions' => $suspended
+                ? [$this->resumeAction((int) $operation->ticket_id)]
+                : $this->operationActions($operation, $retryableIds),
+            'note' => $this->operationNote($operation, $retryableIds, $suspended),
+        ];
+    }
+
+    /**
+     * Why a row has no re-run button, so the missing button is never a mystery.
+     *
+     * @param  array<string, true>  $retryableIds
+     */
+    private function operationNote(FreshdeskOutboundOperation $operation, array $retryableIds, bool $suspended): ?string
+    {
+        if ($suspended) {
+            return 'Ticket đang ngừng đồng bộ nên mọi lệnh gửi lên Freshdesk bị bỏ qua. Bật lại đồng bộ để gửi.';
+        }
+
+        if ($operation->state === 'failed'
+            && in_array($operation->operation_type, OutboundRetryService::RETRYABLE_COMMANDS, true)
+            && ! isset($retryableIds[$operation->operation_id])) {
+            return 'Ticket đã có lệnh cùng loại mới hơn, nên không chạy lại lệnh cũ này để khỏi ghi đè giá trị mới.';
+        }
+
+        return null;
+    }
+
+    /** @return array<string, string> */
+    private function resumeAction(int $ticketId): array
+    {
+        return [
+            'label' => 'Bật lại đồng bộ',
+            'icon' => 'fa-play',
+            'tone' => 'emerald',
+            'url' => route('admin.suspended.resume', $ticketId),
+            'confirm' => "Bật lại đồng bộ ticket {$ticketId}? Hệ thống sẽ gửi một lần sync SLA.",
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function suspendAction(int $ticketId): array
+    {
+        return [
+            'label' => 'Ngừng đồng bộ ticket',
+            'icon' => 'fa-ban',
+            'tone' => 'slate',
+            'url' => route('admin.suspended.store'),
+            'fields' => ['ticket_id' => $ticketId, 'reason' => 'Dừng từ popup Vận hành'],
+            'confirm' => "Ngừng đồng bộ ticket {$ticketId}? Mọi lệnh gửi Freshdesk của ticket này sẽ bị bỏ qua cho tới khi bật lại.",
         ];
     }
 
@@ -143,41 +193,41 @@ class PipelineRowPresenter
      */
     private function operationActions(FreshdeskOutboundOperation $operation, array $retryableIds): array
     {
+        $actions = [];
+
         if ($operation->state === 'ready') {
-            return [[
+            $actions[] = [
                 'label' => 'Dừng',
                 'icon' => 'fa-stop',
                 'tone' => 'rose',
                 'url' => route('admin.outbound.stop', $operation->operation_id),
                 'confirm' => "Dừng {$operation->operation_type} của ticket {$operation->ticket_id}? Lệnh sẽ chuyển sang Failed và có thể chạy lại.",
-            ]];
+            ];
         }
 
-        if ($operation->state !== 'failed') {
-            return [];
-        }
-
-        if ($operation->operation_type === 'sync_sla') {
-            return [[
+        if ($operation->state === 'failed' && $operation->operation_type === 'sync_sla') {
+            $actions[] = [
                 'label' => 'Sync lại ticket',
                 'icon' => 'fa-rotate',
                 'tone' => 'sky',
                 'url' => route('admin.outbound.resync', $operation->ticket_id),
                 'confirm' => "Sync lại ticket {$operation->ticket_id} lên Freshdesk?",
-            ]];
-        }
-
-        if (isset($retryableIds[$operation->operation_id])) {
-            return [[
+            ];
+        } elseif ($operation->state === 'failed' && isset($retryableIds[$operation->operation_id])) {
+            $actions[] = [
                 'label' => 'Chạy lại',
                 'icon' => 'fa-play',
                 'tone' => 'amber',
                 'url' => route('admin.outbound.retry', $operation->operation_id),
                 'confirm' => "Chạy lại {$operation->operation_type} cho ticket {$operation->ticket_id}?",
-            ]];
+            ];
         }
 
-        return [];
+        if ($operation->state !== 'completed') {
+            $actions[] = $this->suspendAction((int) $operation->ticket_id);
+        }
+
+        return $actions;
     }
 
     /** @return array{label: string, tone: string} */

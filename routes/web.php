@@ -48,6 +48,7 @@ Route::prefix('admin')->group(function () {
             Route::put('/sla-policies/{policy}', [AdminSlaPolicyWebController::class, 'update'])->name('admin.sla-policies.update')->whereNumber('policy');
 
             Route::get('/outbound-operations', [OutboundOperationController::class, 'index'])->name('admin.outbound.index');
+            Route::post('/outbound-operations/retry-all-failed', [OutboundOperationController::class, 'retryAllFailed'])->name('admin.outbound.retry_all');
             Route::get('/outbound-operations/error-groups', [OutboundOperationController::class, 'errorGroups'])->name('admin.outbound.groups');
             Route::post('/outbound-operations/error-groups/{groupId}/retry', [OutboundOperationController::class, 'retryErrorGroup'])->name('admin.outbound.groups.retry')->where('groupId', '[0-9a-f]{16}');
             Route::post('/outbound-operations/tickets/{ticketId}/resync', [OutboundOperationController::class, 'resyncTicket'])->name('admin.outbound.resync')->whereNumber('ticketId');

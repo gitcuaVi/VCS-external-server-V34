@@ -65,6 +65,25 @@ class OutboundOperationController extends Controller
         ]);
     }
 
+    public function retryAllFailed(Request $request): RedirectResponse|JsonResponse
+    {
+        $result = $this->monitor->retryAllFailed();
+
+        $this->audit->record($request, 'outbound.retry_all_failed', 'outbound_operations', null, null, $result);
+
+        return $this->actionResult($request, true, $this->bulkMessage($result));
+    }
+
+    /** @param array{queued: int, skipped: int, capped: bool} $result */
+    private function bulkMessage(array $result): string
+    {
+        $message = "Đã xếp lịch chạy lại {$result['queued']} ticket, bỏ qua {$result['skipped']}.";
+
+        return $result['capped']
+            ? $message.' Còn lại chưa chạy do giới hạn mỗi lần, bấm lại sau ít phút.'
+            : $message;
+    }
+
     public function retryErrorGroup(Request $request, string $groupId): RedirectResponse
     {
         try {
@@ -82,12 +101,7 @@ class OutboundOperationController extends Controller
             ['group_id' => $groupId] + $result
         );
 
-        $message = "Đã xếp lịch chạy lại {$result['queued']} ticket, bỏ qua {$result['skipped']}.";
-        if ($result['capped']) {
-            $message .= ' Còn lại chưa chạy do giới hạn mỗi lần, bấm lại sau ít phút.';
-        }
-
-        return back()->with('success', $message);
+        return back()->with('success', $this->bulkMessage($result));
     }
 
     public function stopOperation(Request $request, string $operationId): RedirectResponse|JsonResponse

@@ -20,6 +20,7 @@
 
         <div class="flex-1 flex min-h-0 divide-x divide-slate-200">
             <div class="w-1/3 p-4 overflow-y-auto bg-slate-50/60 flex flex-col">
+                <div id="pipeline-tab-actions" class="hidden mb-3 flex-wrap gap-2"></div>
                 <div id="pipeline-loading" class="text-center py-12 text-slate-500 text-sm flex items-center justify-center space-x-2">
                     <i class="fa-solid fa-circle-notch fa-spin text-sky-600 text-lg"></i>
                     <span class="font-medium">Đang tải danh sách...</span>
@@ -105,6 +106,7 @@
         amber: 'bg-amber-600 hover:bg-amber-700',
         sky: 'bg-sky-600 hover:bg-sky-700',
         emerald: 'bg-emerald-600 hover:bg-emerald-700',
+        slate: 'bg-slate-600 hover:bg-slate-700',
     };
     const pipelineState = { step: null, tab: null, items: [], changed: false };
     const pipelineRowsUrl = (step, tab) => @json(url('/admin/pipeline')) + '/' + step + '/' + tab;
@@ -180,6 +182,7 @@
         empty.classList.add('hidden');
         footer.classList.add('hidden');
         list.innerHTML = '';
+        renderPipelineTabActions([]);
         if (!keepSelection) {
             pipelineState.selectedKey = null;
             resetPipelineDetail();
@@ -202,6 +205,7 @@
                 if (!data) return;
                 loading.classList.add('hidden');
                 pipelineState.items = data.items;
+                renderPipelineTabActions(data.tab_actions || []);
 
                 if (data.items.length === 0) {
                     empty.classList.remove('hidden');
@@ -235,6 +239,24 @@
                 `;
                 empty.classList.remove('hidden');
             });
+    }
+
+    function buildPipelineButton(action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors shadow-xs ' + (PIPELINE_BUTTONS[action.tone] || PIPELINE_BUTTONS.sky);
+        button.innerHTML = `<i class="fa-solid ${escapeHtml(action.icon)} mr-1"></i> ${escapeHtml(action.label)}`;
+        button.onclick = () => runPipelineAction(action, button);
+        return button;
+    }
+
+    // Buttons that apply to the whole tab, such as "Chạy lại tất cả".
+    function renderPipelineTabActions(actions) {
+        const bar = document.getElementById('pipeline-tab-actions');
+        bar.innerHTML = '';
+        actions.forEach(action => bar.appendChild(buildPipelineButton(action)));
+        bar.classList.toggle('hidden', actions.length === 0);
+        bar.classList.toggle('flex', actions.length > 0);
     }
 
     function buildPipelineCard(item) {
@@ -274,14 +296,7 @@
 
         const actions = document.getElementById('pipeline-actions');
         actions.innerHTML = '';
-        item.actions.forEach(action => {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors shadow-xs ' + (PIPELINE_BUTTONS[action.tone] || PIPELINE_BUTTONS.sky);
-            button.innerHTML = `<i class="fa-solid ${escapeHtml(action.icon)} mr-1"></i> ${escapeHtml(action.label)}`;
-            button.onclick = () => runPipelineAction(action, button);
-            actions.appendChild(button);
-        });
+        item.actions.forEach(action => actions.appendChild(buildPipelineButton(action)));
 
         const detail = document.getElementById('pipeline-detail');
         detail.textContent = item.detail + (item.note ? '\n\n' + item.note : '');
@@ -309,6 +324,7 @@
                     'X-Requested-With': 'XMLHttpRequest',
                     'Accept': 'application/json',
                 },
+                body: action.fields ? new URLSearchParams(action.fields) : undefined,
             });
             const result = await response.json().catch(() => ({ ok: false, message: 'Thao tác thất bại (mã ' + response.status + ').' }));
             showPipelineMessage(result.ok === true, result.message || 'Thao tác thất bại.');

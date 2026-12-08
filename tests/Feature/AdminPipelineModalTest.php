@@ -88,8 +88,92 @@ class AdminPipelineModalTest extends TestCase
             ->assertJsonPath('items.0.actions.0.url', route('admin.outbound.stop', $waiting->operation_id));
         $admin->getJson('/admin/pipeline/outbound/failed')
             ->assertJsonPath('items.0.actions.0.url', route('admin.outbound.resync', self::TICKET))
-            ->assertJsonCount(1, 'items.0.actions');
+            ->assertJsonCount(2, 'items.0.actions');
         $this->assertNotSame($waiting->operation_id, $failed->operation_id);
+    }
+
+    public function test_every_open_operation_row_can_stop_syncing_its_ticket(): void
+    {
+        $this->operation('sync_sla', 'failed', ['last_error' => 'status=400']);
+
+        $response = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->getJson('/admin/pipeline/outbound/failed')
+            ->assertOk();
+
+        $labels = array_column($response->json('items.0.actions'), 'label');
+        $this->assertSame(['Sync lại ticket', 'Ngừng đồng bộ ticket'], $labels);
+        $suspend = $response->json('items.0.actions.1');
+        $this->assertSame(route('admin.suspended.store'), $suspend['url']);
+        $this->assertSame(self::TICKET, $suspend['fields']['ticket_id']);
+    }
+
+    public function test_a_suspended_ticket_row_offers_only_to_resume_and_says_why(): void
+    {
+        $this->operation('sync_sla', 'failed', ['last_error' => 'status=405']);
+        app(\App\Services\Queue\TicketSyncSuspensionService::class)->suspend(self::TICKET, 'spam', 405, 'test');
+
+        $response = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->getJson('/admin/pipeline/outbound/failed')
+            ->assertJsonCount(1, 'items.0.actions')
+            ->assertJsonPath('items.0.actions.0.label', 'Bật lại đồng bộ');
+        $this->assertStringContainsString('ngừng đồng bộ', $response->json('items.0.note'));
+    }
+
+    public function test_an_old_due_date_command_explains_why_it_cannot_be_re_run(): void
+    {
+        $older = $this->operation('change_due_date', 'failed', ['last_error' => 'status=400']);
+        FreshdeskOutboundOperation::query()->whereKey($older->operation_id)->update(['created_at' => now()->subHour()]);
+        $this->operation('change_due_date', 'failed', ['last_error' => 'status=400']);
+
+        $items = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->getJson('/admin/pipeline/outbound/failed')
+            ->json('items');
+
+        $withNote = array_values(array_filter($items, fn (array $item): bool => $item['note'] !== null));
+        $this->assertCount(1, $withNote);
+        $this->assertStringContainsString('mới hơn', $withNote[0]['note']);
+        $this->assertNotContains('Chạy lại', array_column($withNote[0]['actions'], 'label'));
+    }
+
+    public function test_failed_tab_offers_run_all_and_the_button_queues_every_failed_ticket(): void
+    {
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+        $admin->getJson('/admin/pipeline/outbound/failed')->assertJsonPath('tab_actions', []);
+
+        $this->operation('sync_sla', 'failed', ['last_error' => 'Freshdesk sync failed for ticket 92001 (status=503)']);
+        Ticket::create(['ticket_id' => 92005, 'status' => 'Open', 'priority' => 'High', 'fd_created_at' => '2026-11-20T08:00:00Z']);
+        $this->operation('sync_sla', 'failed', ['ticket_id' => 92005, 'last_error' => 'Freshdesk sync failed for ticket 92005 (status=400)']);
+        $admin->getJson('/admin/pipeline/outbound/failed')
+            ->assertJsonPath('tab_actions.0.label', 'Chạy lại tất cả')
+            ->assertJsonPath('tab_actions.0.url', route('admin.outbound.retry_all'));
+
+        $admin->postJson('/admin/outbound-operations/retry-all-failed')
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $this->assertSame(2, FreshdeskOutboundOperation::query()->where('state', 'ready')->count());
+        $this->assertSame(1, AdminAuditLog::query()->where('action', 'outbound.retry_all_failed')->count());
+    }
+
+    public function test_run_all_skips_suspended_tickets_and_is_closed_to_viewers(): void
+    {
+        $this->operation('sync_sla', 'failed', ['last_error' => 'status=405']);
+        app(\App\Services\Queue\TicketSyncSuspensionService::class)->suspend(self::TICKET, 'spam', 405, 'test');
+
+        $this->asAdmin(AdminUser::ROLE_VIEWER)->postJson('/admin/outbound-operations/retry-all-failed')->assertForbidden();
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)->postJson('/admin/outbound-operations/retry-all-failed')->assertOk();
+
+        $this->assertSame(0, FreshdeskOutboundOperation::query()->where('state', 'ready')->count());
+    }
+
+    public function test_the_suspend_button_posts_fields_the_store_route_accepts(): void
+    {
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->postJson('/admin/ticket-sync-suspensions', ['ticket_id' => self::TICKET, 'reason' => 'Dừng từ popup Vận hành'])
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $this->assertTrue(app(\App\Services\Queue\TicketSyncSuspensionService::class)->isSuspended(self::TICKET));
     }
 
     public function test_stopping_a_waiting_operation_marks_it_failed_and_audits(): void
