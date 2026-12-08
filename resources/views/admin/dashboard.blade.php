@@ -405,6 +405,18 @@
                     <p class="text-[11px] text-slate-400 leading-relaxed max-w-[200px] mx-auto">Thư mục này hiện tại không có tệp tin nào đang chờ xử lý.</p>
                 </div>
                 <div id="spool-files-list" class="space-y-2 font-mono text-xs"></div>
+                <div id="spool-footer" class="hidden mt-3 pt-3 border-t border-slate-200 text-[11px] text-slate-500 flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
+                    <span id="spool-count"></span>
+                    <span class="inline-flex items-center gap-2">
+                        <button type="button" id="spool-prev" onclick="goToSpoolPage(-1)" aria-label="Trang trước" class="text-slate-500 hover:text-sky-600 disabled:text-slate-300 disabled:cursor-not-allowed">
+                            <i class="fa-solid fa-caret-left text-base"></i>
+                        </button>
+                        <span id="spool-page"></span>
+                        <button type="button" id="spool-next" onclick="goToSpoolPage(1)" aria-label="Trang sau" class="text-slate-500 hover:text-sky-600 disabled:text-slate-300 disabled:cursor-not-allowed">
+                            <i class="fa-solid fa-caret-right text-base"></i>
+                        </button>
+                    </span>
+                </div>
             </div>
 
             <!-- Right Pane: JSON Viewer -->
@@ -433,6 +445,8 @@
     let currentSpoolType = 'rocketchat';
     let currentSpoolFolder = 'ready';
     let currentSpoolTicket = '';
+    let currentSpoolPage = 1;
+    let currentSpoolLastPage = 1;
 
     function escapeHtml(value) {
         return String(value ?? '').replace(/[&<>"']/g, ch => ({
@@ -561,6 +575,7 @@
         currentSpoolType = type;
         currentSpoolFolder = folder;
         currentSpoolTicket = '';
+        currentSpoolPage = 1;
 
         document.getElementById('modal-spool-title').innerText = spoolConfig[type].title;
         document.getElementById('modal-spool-path').innerText = 'Path: ' + spoolConfig[type].path;
@@ -637,11 +652,13 @@
             return;
         }
         currentSpoolTicket = value;
+        currentSpoolPage = 1;
         fetchSpoolFiles(currentSpoolType, currentSpoolFolder);
     }
 
     function clearSpoolTicketFilter() {
         currentSpoolTicket = '';
+        currentSpoolPage = 1;
         document.getElementById('spool-ticket-input').value = '';
         fetchSpoolFiles(currentSpoolType, currentSpoolFolder);
     }
@@ -652,6 +669,7 @@
     }
 
     function switchSpoolFolder(folder) {
+        currentSpoolPage = 1;
         currentSpoolFolder = folder;
         spoolConfig[currentSpoolType].tabs.forEach(tab => {
             const tabBtn = document.getElementById('spool-tab-' + tab.id);
@@ -683,7 +701,9 @@
         placeholder.classList.remove('hidden');
         placeholder.innerHTML = '<div class="w-16 h-16 rounded-2xl bg-white border border-slate-200 flex items-center justify-center text-sky-600 shadow-sm mb-4"><i class="fa-solid fa-file-code text-2xl"></i></div><h4 class="text-sm font-bold text-slate-800 mb-1">Duyệt nội dung JSON Payload</h4><p class="text-xs text-slate-500 text-center max-w-sm leading-relaxed">Chọn một tệp từ danh sách bên trái để xem chi tiết thông số kỹ thuật và dữ liệu sự cố.</p>';
 
-        const params = new URLSearchParams({ type, folder });
+        document.getElementById('spool-footer').classList.add('hidden');
+
+        const params = new URLSearchParams({ type, folder, page: currentSpoolPage });
         if (type === 'freshdesk' && currentSpoolTicket !== '') {
             params.set('ticket_id', currentSpoolTicket);
         }
@@ -715,6 +735,14 @@
                 if (type === 'freshdesk') {
                     updateSpoolTicketFilterUi(data);
                 }
+
+                // A page past the end (files were cleaned up meanwhile): go back to the last real page.
+                if ((!data.files || data.files.length === 0) && currentSpoolPage > 1) {
+                    currentSpoolPage = Math.max(1, data.last_page);
+                    fetchSpoolFiles(type, folder);
+                    return;
+                }
+                renderSpoolFooter(data);
                 if (!data.files || data.files.length === 0) {
                     const filtering = type === 'freshdesk' && currentSpoolTicket !== '';
                     empty.innerHTML = `
@@ -770,6 +798,34 @@
                 `;
                 empty.classList.remove('hidden');
             });
+    }
+
+    // "Hiển thị 1 - 50 trên tổng số 120  ◀ Trang 1 / 3 ▶", shown even for a single page or an empty folder.
+    function renderSpoolFooter(data) {
+        const total = Math.min(data.count, data.browse_limit);
+        const shown = (data.files || []).length;
+        const from = shown === 0 ? 0 : (data.page - 1) * data.per_page + 1;
+        const to = shown === 0 ? 0 : from + shown - 1;
+        const lastPage = Math.max(1, data.last_page);
+        currentSpoolPage = data.page;
+        currentSpoolLastPage = lastPage;
+
+        document.getElementById('spool-count').innerHTML =
+            `Hiển thị ${from} - ${to} trên tổng số <strong class="text-slate-800">${data.count}</strong>`
+            + (data.count > data.browse_limit ? ` <span title="Chỉ duyệt được ${data.browse_limit} tệp mới nhất">(duyệt ${total})</span>` : '');
+        document.getElementById('spool-page').textContent = `Trang ${data.page} / ${lastPage}`;
+        document.getElementById('spool-prev').disabled = data.page <= 1;
+        document.getElementById('spool-next').disabled = data.page >= lastPage;
+        document.getElementById('spool-footer').classList.remove('hidden');
+    }
+
+    function goToSpoolPage(step) {
+        const target = currentSpoolPage + step;
+        if (target < 1 || target > currentSpoolLastPage) {
+            return;
+        }
+        currentSpoolPage = target;
+        fetchSpoolFiles(currentSpoolType, currentSpoolFolder);
     }
 
     function viewSpoolFile(type, path, element) {

@@ -120,9 +120,11 @@ class ReopenLifecycleTest extends TestCase
         $create = $operation->payload['create_payload'];
         $this->assertSame('Login error', $create['subject']);
         $this->assertSame(self::REQUESTER_ID, $create['requester_id']);
-        $this->assertSame(2, $create['status']);                                     // Open
-        $this->assertSame(2, $create['priority']);                                   // Medium
+        // Freshdesk applies its own default status and priority to the new ticket.
+        $this->assertArrayNotHasKey('status', $create);
+        $this->assertArrayNotHasKey('priority', $create);
         $this->assertSame(self::L1_GROUP_ID, $create['group_id']);
+        $this->assertSame(['subject', 'description', 'requester_id', 'group_id'], array_keys($create));
         $this->assertStringContainsString('#'.$ticket->ticket_id, $operation->payload['note_body']);
         $this->assertNull($operation->payload['restore_status']);
         $this->assertSame(0, TicketSlaStage::query()->where('trigger_type', 'reopen')->count());

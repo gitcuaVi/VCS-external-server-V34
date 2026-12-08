@@ -46,8 +46,6 @@ class ReopenLifecycleService
     /** A Freshdesk auto-reopen (End -> Open) this close to the reply belongs to it. */
     private const AUTO_REOPEN_TOLERANCE_SECONDS = 300;
 
-    private const OPEN_STATUS_ID = 2;
-
     public function __construct(
         private readonly TimerService $timerService,
         private readonly SlaStageService $stageService,
@@ -218,13 +216,12 @@ class ReopenLifecycleService
             ? (string) $ticket->subject
             : "Phản hồi ticket #{$ticket->ticket_id}";
 
+        // Status and priority are left out on purpose: Freshdesk applies its own defaults to a new ticket.
         $createPayload = array_filter([
             'subject' => $subject,
             'description' => "<div>Khách hàng phản hồi ticket #{$ticket->ticket_id} sau {$days} ngày kể từ khi ticket kết thúc."
                 ." Ticket gốc: <a href=\"{$oldLink}\">#{$ticket->ticket_id}</a></div>",
             'requester_id' => $ticket->requester_id ? (int) $ticket->requester_id : null,
-            'status' => self::OPEN_STATUS_ID,
-            'priority' => $this->priorityId($ticket->priority),
             'group_id' => $this->reopenGroupId(),
         ], static fn (mixed $value): bool => $value !== null);
 
@@ -462,13 +459,6 @@ class ReopenLifecycleService
     private function statusId(?string $statusName): ?int
     {
         $id = array_search($statusName, config('freshdesk.status_map', []), true);
-
-        return $id === false ? null : (int) $id;
-    }
-
-    private function priorityId(?string $priorityName): ?int
-    {
-        $id = array_search($priorityName, config('freshdesk.priority_map', []), true);
 
         return $id === false ? null : (int) $id;
     }

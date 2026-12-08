@@ -19,6 +19,11 @@ use Throwable;
 
 class LogMonitorController extends Controller
 {
+    private const SPOOL_PAGE_SIZE = 50;
+
+    /** Newest files of one spool folder that the browser can page through. */
+    private const SPOOL_BROWSE_LIMIT = 5000;
+
     public function dashboard(
         Request $request,
         DurableWebhookSpool $freshdeskSpool,
@@ -399,6 +404,12 @@ class LogMonitorController extends Controller
             return response()->json(['error' => 'Ticket ID chỉ gồm chữ số.'], 422);
         }
 
+        // The browser pages 50 files at a time. A folder can hold far more files than
+        // are worth scanning, so only the newest SPOOL_BROWSE_LIMIT are reachable.
+        $page = max(1, (int) $request->input('page', 1));
+        $perPage = self::SPOOL_PAGE_SIZE;
+        $recentLimit = min($page * $perPage, self::SPOOL_BROWSE_LIMIT);
+
         $filesList = [];
         $ticketCounts = null;
         $truncated = false;
@@ -407,7 +418,8 @@ class LogMonitorController extends Controller
                 $ticketCounts = [];
                 $snapshot = null;
                 foreach ($allowedFolders as $state) {
-                    $stateSnapshot = $freshdeskSpool->ticketSnapshot($state, $ticketId, 100);
+                    // Only the shown state needs its file list; the others just need a count.
+                    $stateSnapshot = $freshdeskSpool->ticketSnapshot($state, $ticketId, $state === $folder ? $recentLimit : 0);
                     $ticketCounts[$state] = $stateSnapshot['count'];
                     $truncated = $truncated || $stateSnapshot['truncated'];
                     if ($state === $folder) {
@@ -415,7 +427,7 @@ class LogMonitorController extends Controller
                     }
                 }
             } else {
-                $snapshot = $freshdeskSpool->stateSnapshot($folder, 100);
+                $snapshot = $freshdeskSpool->stateSnapshot($folder, $recentLimit);
             }
             $totalCount = $snapshot['count'];
             $allFiles = array_map(
@@ -426,9 +438,12 @@ class LogMonitorController extends Controller
             $targetDir = rtrim($spoolRoot, '/\\').DIRECTORY_SEPARATOR.$folder;
             $allFiles = File::exists($targetDir) ? File::files($targetDir) : [];
             $totalCount = count($allFiles);
+            usort($allFiles, static fn (\SplFileInfo $a, \SplFileInfo $b): int => $b->getMTime() <=> $a->getMTime());
         }
 
-        foreach ($allFiles as $file) {
+        // Details (payload summary, quarantine reason) are read for the shown page only.
+        $pageFiles = array_slice($allFiles, ($page - 1) * $perPage, $perPage);
+        foreach ($pageFiles as $file) {
             if ($file->isFile()) {
                 $relativePath = str_replace(rtrim($spoolRoot, '/\\').DIRECTORY_SEPARATOR, '', $file->getPathname());
                 $quarantineMetadata = $type === 'freshdesk' && $folder === 'quarantine'
@@ -454,7 +469,11 @@ class LogMonitorController extends Controller
             'type' => $type,
             'folder' => $folder,
             'count' => $totalCount,
-            'files' => array_slice($filesList, 0, 100),
+            'files' => $filesList,
+            'page' => $page,
+            'per_page' => $perPage,
+            'last_page' => max(1, (int) ceil(min($totalCount, self::SPOOL_BROWSE_LIMIT) / $perPage)),
+            'browse_limit' => self::SPOOL_BROWSE_LIMIT,
             'ticket_id' => $ticketId,
             'ticket_counts' => $ticketCounts,
             'truncated' => $truncated,
