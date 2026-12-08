@@ -4,6 +4,10 @@
         class="px-4 py-2 text-xs md:text-sm font-semibold border-b-2 -mb-px whitespace-nowrap {{ $active === 'outbound' ? 'border-sky-600 text-sky-600' : 'border-transparent text-slate-500 hover:text-slate-800' }}">
         <i class="fa-solid fa-rotate mr-1"></i> Lệnh gửi Freshdesk
     </a>
+    <a href="{{ route('admin.outbound.groups') }}"
+        class="px-4 py-2 text-xs md:text-sm font-semibold border-b-2 -mb-px whitespace-nowrap {{ $active === 'groups' ? 'border-sky-600 text-sky-600' : 'border-transparent text-slate-500 hover:text-slate-800' }}">
+        <i class="fa-solid fa-layer-group mr-1"></i> Nhóm lỗi
+    </a>
     <a href="{{ route('admin.blocked.index') }}"
         class="px-4 py-2 text-xs md:text-sm font-semibold border-b-2 -mb-px whitespace-nowrap {{ $active === 'blocked' ? 'border-sky-600 text-sky-600' : 'border-transparent text-slate-500 hover:text-slate-800' }}">
         <i class="fa-solid fa-lock mr-1"></i> Ticket bị chặn

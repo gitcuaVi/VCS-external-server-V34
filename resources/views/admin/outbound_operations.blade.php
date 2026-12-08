@@ -14,6 +14,25 @@
 
     @include('admin.partials.sync_tabs', ['active' => 'outbound'])
 
+    @php
+        $chips = [
+            ['state' => 'ready', 'label' => 'Chờ gửi', 'value' => $counts['waiting'], 'tone' => 'text-slate-900'],
+            ['state' => 'retrying', 'label' => 'Đang retry', 'value' => $counts['retrying'], 'tone' => $counts['retrying'] > 0 ? 'text-amber-600' : 'text-slate-900'],
+            ['state' => 'processing', 'label' => 'Đang xử lý', 'value' => $counts['running'], 'tone' => 'text-slate-900'],
+            ['state' => 'failed', 'label' => 'Failed', 'value' => $counts['failed'], 'tone' => $counts['failed'] > 0 ? 'text-rose-600' : 'text-slate-900'],
+            ['state' => 'completed', 'label' => 'Hoàn tất 24 giờ', 'value' => $counts['completed_24h'], 'tone' => 'text-emerald-600'],
+        ];
+    @endphp
+    <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+        @foreach($chips as $chip)
+            <a href="{{ route('admin.outbound.index', ['state' => $chip['state']]) }}"
+                class="bg-white border rounded-xl px-4 py-3 shadow-xs transition-colors hover:border-sky-300 {{ $state === $chip['state'] ? 'border-sky-500' : 'border-slate-200/80' }}">
+                <span class="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">{{ $chip['label'] }}</span>
+                <span class="block text-2xl font-extrabold font-mono mt-1 {{ $chip['tone'] }}">{{ $chip['value'] }}</span>
+            </a>
+        @endforeach
+    </div>
+
     <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
         <form action="{{ route('admin.outbound.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
@@ -47,6 +66,7 @@
                     <th class="px-4 py-3">Ticket</th>
                     <th class="px-4 py-3">Loại</th>
                     <th class="px-4 py-3">Lỗi gần nhất</th>
+                    <th class="px-4 py-3 whitespace-nowrap">Lần thử</th>
                     <th class="px-4 py-3 whitespace-nowrap">Tạo lúc</th>
                     <th class="px-4 py-3 whitespace-nowrap">Cập nhật</th>
                     <th class="px-4 py-3"></th>
@@ -58,6 +78,12 @@
                         <td class="px-4 py-3 font-mono font-semibold text-slate-900">{{ $op->ticket_id }}</td>
                         <td class="px-4 py-3 text-slate-700">{{ $op->operation_type }}</td>
                         <td class="px-4 py-3 text-slate-600 max-w-md break-words" title="{{ $op->last_error }}">{{ \Illuminate\Support\Str::limit((string) $op->last_error, 300) }}</td>
+                        <td class="px-4 py-3 whitespace-nowrap text-slate-600">
+                            {{ $op->attempt_count }}
+                            @if($op->state === 'ready' && $op->last_error && $op->available_at)
+                                <span class="block text-[11px] text-amber-600">thử tiếp {{ $op->available_at->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m') }}</span>
+                            @endif
+                        </td>
                         <td class="px-4 py-3 whitespace-nowrap text-slate-600">{{ $op->created_at?->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y') }}</td>
                         <td class="px-4 py-3 whitespace-nowrap text-slate-600">{{ $op->updated_at?->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y') }}</td>
                         <td class="px-4 py-3 text-right whitespace-nowrap">
@@ -92,7 +118,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="6" class="px-4 py-8 text-center text-slate-500">Không có thao tác nào.</td>
+                        <td colspan="7" class="px-4 py-8 text-center text-slate-500">Không có thao tác nào.</td>
                     </tr>
                 @endforelse
             </tbody>

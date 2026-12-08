@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\FreshdeskOutboundOperation;
 use App\Services\AdminAuditService;
+use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -13,10 +14,12 @@ use InvalidArgumentException;
 
 class OutboundOperationController extends Controller
 {
-    public const STATES = ['failed', 'ready', 'dispatched', 'processing', 'completed', 'superseded'];
+    /** 'retrying' is not a stored state: a 'ready' operation that already failed once. */
+    public const STATES = ['failed', 'retrying', 'ready', 'dispatched', 'processing', 'completed', 'superseded'];
 
     public function __construct(
         private readonly OutboundRetryService $retry,
+        private readonly OutboundMonitorService $monitor,
         private readonly AdminAuditService $audit,
     ) {}
 
@@ -29,7 +32,11 @@ class OutboundOperationController extends Controller
         $state = $filters['state'] ?? 'failed';
 
         $operations = FreshdeskOutboundOperation::query()
-            ->where('state', $state)
+            ->when(
+                $state === 'retrying',
+                fn ($query) => $query->where('state', 'ready')->whereNotNull('last_error'),
+                fn ($query) => $query->where('state', $state)
+            )
             ->when($filters['ticket_id'] ?? null, fn ($query, $ticketId) => $query->where('ticket_id', $ticketId))
             ->orderByDesc('updated_at')
             ->paginate(50)
@@ -40,9 +47,44 @@ class OutboundOperationController extends Controller
             'state' => $state,
             'ticketId' => $filters['ticket_id'] ?? null,
             'states' => self::STATES,
+            'counts' => $this->monitor->stateCounts(),
             'retryableCommands' => OutboundRetryService::RETRYABLE_COMMANDS,
             'retryableIds' => $this->retry->retryableCommandIds($operations->items()),
         ]);
+    }
+
+    public function errorGroups(): View
+    {
+        return view('admin.outbound_error_groups', [
+            'groups' => $this->monitor->errorGroups(),
+            'scanLimit' => OutboundMonitorService::GROUP_SCAN_LIMIT,
+            'bulkLimit' => OutboundMonitorService::BULK_RETRY_LIMIT,
+        ]);
+    }
+
+    public function retryErrorGroup(Request $request, string $groupId): RedirectResponse
+    {
+        try {
+            $result = $this->monitor->retryGroup($groupId);
+        } catch (InvalidArgumentException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
+
+        $this->audit->record(
+            $request,
+            'outbound.retry_error_group',
+            'outbound_error_group',
+            null,
+            null,
+            ['group_id' => $groupId] + $result
+        );
+
+        $message = "Đã xếp lịch chạy lại {$result['queued']} ticket, bỏ qua {$result['skipped']}.";
+        if ($result['capped']) {
+            $message .= ' Còn lại chưa chạy do giới hạn mỗi lần, bấm lại sau ít phút.';
+        }
+
+        return back()->with('success', $message);
     }
 
     public function resyncTicket(Request $request, int $ticketId): RedirectResponse
