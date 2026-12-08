@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\FreshdeskOutboundOperation;
+use App\Models\TicketSyncSuspension;
 use App\Services\AdminAuditService;
 use App\Services\Queue\OutboundBulkService;
 use App\Services\Queue\OutboundMonitorService;
@@ -79,6 +80,11 @@ class OutboundOperationController extends Controller
             'bulkLimit' => OutboundBulkService::MAX_SELECTION,
             'retryableCommands' => OutboundRetryService::RETRYABLE_COMMANDS,
             'retryableIds' => $this->retry->retryableCommandIds($operations->items()),
+            'suspendedTickets' => TicketSyncSuspension::query()
+                ->whereIn('ticket_id', collect($operations->items())->pluck('ticket_id')->unique()->all())
+                ->pluck('ticket_id')
+                ->mapWithKeys(fn ($ticketId): array => [(int) $ticketId => true])
+                ->all(),
         ]);
     }
 

@@ -152,6 +152,15 @@
                                         <i class="fa-solid fa-rotate-left mr-1"></i> Bỏ đánh dấu
                                     </button>
                                 </form>
+                            @elseif(isset($suspendedTickets[$op->ticket_id]) && in_array($op->state, ['failed', 'ready'], true))
+                                <form method="POST" action="{{ route('admin.suspended.resume', $op->ticket_id) }}"
+                                    onsubmit="return confirm('Bật lại đồng bộ ticket {{ $op->ticket_id }}? Hệ thống sẽ gửi một lần sync SLA.')">
+                                    @csrf
+                                    <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors"
+                                        title="Ticket đang ngừng đồng bộ nên mọi lệnh gửi lên Freshdesk bị bỏ qua">
+                                        <i class="fa-solid fa-play mr-1"></i> Bật lại đồng bộ
+                                    </button>
+                                </form>
                             @elseif($op->state === 'failed' && $op->operation_type === 'sync_sla')
                                 <form method="POST" action="{{ route('admin.outbound.resync', $op->ticket_id) }}"
                                     onsubmit="return confirm('Sync lại ticket {{ $op->ticket_id }} lên Freshdesk?')">

@@ -84,7 +84,8 @@ class PipelineRowPresenter
      */
     public function operation(FreshdeskOutboundOperation $operation, array $retryableIds, array $suspendedTickets = [], bool $canAct = true): array
     {
-        $suspended = isset($suspendedTickets[(int) $operation->ticket_id]);
+        // A finished operation is history: the ticket's suspension changes nothing about it.
+        $suspended = isset($suspendedTickets[(int) $operation->ticket_id]) && $operation->state !== 'completed';
         $retrying = $operation->state === 'ready' && $operation->last_error !== null;
         $detail = [
             'Ticket' => $operation->ticket_id,

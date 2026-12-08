@@ -155,6 +155,31 @@ class TicketSyncSuspensionTest extends TestCase
         $viewer->post('/admin/ticket-sync-suspensions/'.self::TICKET.'/resume')->assertForbidden();
     }
 
+    public function test_the_operations_page_offers_to_resume_a_suspended_ticket_instead_of_a_resync_that_would_be_refused(): void
+    {
+        $this->operation('sync_sla', 'failed', ['last_error' => 'Freshdesk sync failed (status=404)']);
+        app(TicketSyncSuspensionService::class)->suspend(self::TICKET, 'Freshdesk trả 404', 404, 'hệ thống');
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/outbound-operations')
+            ->assertOk()
+            ->assertSee('Bật lại đồng bộ')
+            ->assertSee(route('admin.suspended.resume', self::TICKET), false)
+            ->assertDontSee(route('admin.outbound.resync', self::TICKET), false);
+    }
+
+    public function test_a_completed_operation_of_a_suspended_ticket_shows_no_resume_action(): void
+    {
+        $this->operation('sync_sla', 'completed', ['completed_at' => now()->subHour()]);
+        app(TicketSyncSuspensionService::class)->suspend(self::TICKET, 'spam', 405, 'test');
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->getJson('/admin/pipeline/outbound/completed')
+            ->assertOk()
+            ->assertJsonPath('items.0.actions', [])
+            ->assertJsonPath('items.0.note', null);
+    }
+
     public function test_popup_tab_and_counts_include_suspended_tickets(): void
     {
         app(TicketSyncSuspensionService::class)->suspend(self::TICKET, 'spam', 405, 'test');
