@@ -35,7 +35,21 @@ class AdminPipelineModalTest extends TestCase
         $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
 
         $admin->get('/admin/pipeline/other/failed')->assertNotFound();
-        $admin->get('/admin/pipeline/outbound/completed')->assertNotFound();
+        $admin->get('/admin/pipeline/outbound/archived')->assertNotFound();
+    }
+
+    public function test_completed_tab_lists_only_the_last_24_hours(): void
+    {
+        $this->operation('sync_sla', 'completed', ['completed_at' => now()->subHours(2), 'remote_id' => 'recent-op']);
+        Ticket::create(['ticket_id' => 92002, 'status' => 'Open', 'priority' => 'High', 'fd_created_at' => '2026-11-20T08:00:00Z']);
+        $this->operation('sync_sla', 'completed', ['ticket_id' => 92002, 'completed_at' => now()->subDays(3)]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/pipeline/outbound/completed')
+            ->assertOk()
+            ->assertSee((string) self::TICKET)
+            ->assertDontSee('92002')
+            ->assertSee('Hiện 1 / 1');
     }
 
     public function test_logic_tabs_list_unfinished_events_without_any_action(): void

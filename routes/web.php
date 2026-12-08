@@ -57,7 +57,7 @@ Route::prefix('admin')->group(function () {
 
             Route::get('/pipeline/{step}/{tab}', [PipelineController::class, 'rows'])
                 ->name('admin.pipeline.rows')
-                ->where(['step' => 'logic|outbound', 'tab' => 'pending|queued|processing|blocked|waiting|retrying|running|failed|suspended']);
+                ->where(['step' => 'logic|outbound', 'tab' => 'pending|queued|processing|blocked|waiting|retrying|running|failed|suspended|completed']);
 
             Route::get('/ticket-sync-suspensions', [TicketSyncSuspensionController::class, 'index'])->name('admin.suspended.index');
             Route::post('/ticket-sync-suspensions', [TicketSyncSuspensionController::class, 'store'])->name('admin.suspended.store');

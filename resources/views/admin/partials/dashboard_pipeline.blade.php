@@ -45,7 +45,7 @@
             @include('admin.partials.flow_cell', ['label' => '3. Đang xử lý', 'value' => $outboundCounts['running'], 'tone' => 'sky', 'hint' => 'Lệnh đang được gửi lên Freshdesk', 'modal' => $m('outbound:running')])
             @include('admin.partials.flow_cell', ['label' => '4. Failed', 'value' => $outboundCounts['failed'], 'tone' => 'rose', 'hint' => 'Lệnh đã dừng', 'modal' => $m('outbound:failed')])
             @include('admin.partials.flow_cell', ['label' => '5. Ngừng đồng bộ', 'value' => $outboundCounts['suspended'], 'tone' => 'amber', 'hint' => 'Ticket Freshdesk từ chối cập nhật (404/405) hoặc bị dừng thủ công', 'modal' => $m('outbound:suspended')])
-            @include('admin.partials.flow_cell', ['label' => '6. Hoàn tất 24 giờ', 'value' => $outboundCounts['completed_24h'], 'tone' => 'emerald', 'hint' => 'Lệnh gửi thành công trong 24 giờ qua', 'modal' => null])
+            @include('admin.partials.flow_cell', ['label' => '6. Hoàn tất 24 giờ', 'value' => $outboundCounts['completed_24h'], 'tone' => 'emerald', 'hint' => 'Lệnh gửi thành công trong 24 giờ qua', 'modal' => $m('outbound:completed')])
         </div>
     </div>
 </div>
@@ -73,7 +73,7 @@
             },
             outbound: {
                 title: 'Cập nhật lên Freshdesk',
-                tabs: [['waiting', 'Chờ gửi'], ['retrying', 'Đang retry'], ['running', 'Đang xử lý'], ['failed', 'Failed'], ['suspended', 'Ngừng đồng bộ']],
+                tabs: [['waiting', 'Chờ gửi'], ['retrying', 'Đang retry'], ['running', 'Đang xử lý'], ['failed', 'Failed'], ['suspended', 'Ngừng đồng bộ'], ['completed', 'Hoàn tất 24 giờ']],
             },
         };
         const pipelineState = { step: null, tab: null, changed: false };

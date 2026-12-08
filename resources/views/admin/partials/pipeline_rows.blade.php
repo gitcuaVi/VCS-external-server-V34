@@ -5,7 +5,7 @@
         ? route('admin.blocked.index')
         : ($tab === 'suspended'
             ? route('admin.suspended.index')
-            : route('admin.outbound.index', ['state' => ['waiting' => 'ready', 'retrying' => 'retrying', 'running' => 'processing', 'failed' => 'failed'][$tab]]));
+            : route('admin.outbound.index', ['state' => ['waiting' => 'ready', 'retrying' => 'retrying', 'running' => 'processing', 'failed' => 'failed', 'completed' => 'completed'][$tab]]));
     $btn = 'font-semibold px-3 py-1.5 rounded-lg transition-colors text-white';
 @endphp
 

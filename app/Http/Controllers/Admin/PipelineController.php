@@ -20,7 +20,7 @@ class PipelineController extends Controller
 
     public const LOGIC_TABS = ['pending', 'queued', 'processing', 'blocked'];
 
-    public const OUTBOUND_TABS = ['waiting', 'retrying', 'running', 'failed', 'suspended'];
+    public const OUTBOUND_TABS = ['waiting', 'retrying', 'running', 'failed', 'suspended', 'completed'];
 
     public function __construct(
         private readonly TicketUnblockService $unblocker,
@@ -81,6 +81,9 @@ class PipelineController extends Controller
             'waiting' => $query->where('state', 'ready')->whereNull('last_error')->orderBy('available_at'),
             'retrying' => $query->where('state', 'ready')->whereNotNull('last_error')->orderBy('available_at'),
             'running' => $query->whereIn('state', ['dispatched', 'processing'])->orderByDesc('updated_at'),
+            'completed' => $query->where('state', 'completed')
+                ->where('completed_at', '>=', now()->subDay())
+                ->orderByDesc('completed_at'),
             default => $query->where('state', 'failed')->orderByDesc('updated_at'),
         };
 
