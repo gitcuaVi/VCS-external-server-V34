@@ -29,6 +29,7 @@ class OutboundMonitorService
     public function stateCounts(): array
     {
         $counts = FreshdeskOutboundOperation::query()
+            ->whereIn('state', ['ready', 'dispatched', 'processing', 'failed'])
             ->selectRaw(
                 "SUM(CASE WHEN state = 'ready' AND last_error IS NULL THEN 1 ELSE 0 END) AS waiting,
                  SUM(CASE WHEN state = 'ready' AND last_error IS NOT NULL THEN 1 ELSE 0 END) AS retrying,

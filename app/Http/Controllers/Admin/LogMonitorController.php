@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\RocketChatDeliveryStatus;
 use App\Services\Admin\SystemLogReader;
+use App\Services\Queue\OutboundMonitorService;
+use App\Services\Queue\TicketLogicMonitorService;
 use App\Services\RocketChatService;
 use App\Services\Webhooks\DurableWebhookSpool;
 use Carbon\Carbon;
@@ -17,8 +19,12 @@ use Throwable;
 
 class LogMonitorController extends Controller
 {
-    public function dashboard(Request $request, DurableWebhookSpool $freshdeskSpool)
-    {
+    public function dashboard(
+        Request $request,
+        DurableWebhookSpool $freshdeskSpool,
+        TicketLogicMonitorService $logicMonitor,
+        OutboundMonitorService $outboundMonitor,
+    ) {
         // 1. RocketChat Spool Stats
         $auditRoot = config('rocketchat_audit.root', storage_path('app/rocketchat-audit'));
         $spoolCounts = [
@@ -58,9 +64,14 @@ class LogMonitorController extends Controller
         // 2. RocketChat Delivery Status Stats (24h) - Only query if DB is connected
         $deliveryStats = null;
         $recentAuditLogs = collect();
+        $logicCounts = null;
+        $outboundCounts = null;
 
         if ($dbStatus === 'OK') {
             try {
+                $logicCounts = $logicMonitor->counts();
+                $outboundCounts = $outboundMonitor->stateCounts();
+
                 $since24h = Carbon::now()->subHours(24);
                 $deliveryStats = [
                     'total_24h' => RocketChatDeliveryStatus::query()->where('attempted_at', '>=', $since24h)->count(),
@@ -95,7 +106,7 @@ class LogMonitorController extends Controller
             }
         }
 
-        return view('admin.dashboard', compact('spoolCounts', 'freshdeskSpoolCounts', 'freshdeskSpoolRoot', 'deliveryStats', 'dbStatus', 'redisStatus', 'logFiles', 'recentAuditLogs'));
+        return view('admin.dashboard', compact('spoolCounts', 'freshdeskSpoolCounts', 'freshdeskSpoolRoot', 'deliveryStats', 'dbStatus', 'redisStatus', 'logFiles', 'recentAuditLogs', 'logicCounts', 'outboundCounts'));
     }
 
     public function rocketchatAudit(Request $request)

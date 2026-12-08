@@ -247,6 +247,57 @@
     </div>
 
 
+    @if($logicCounts && $outboundCounts)
+        @php $canManage = in_array(session('admin_role'), ['super_admin', 'sla_manager'], true); @endphp
+        <!-- SLA calculation & Freshdesk update steps -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-base font-bold text-slate-900 flex items-center space-x-2 min-w-0">
+                        <i class="fa-solid fa-calculator text-emerald-600 flex-shrink-0"></i>
+                        <span class="truncate" title="Worker ticket-logic tính SLA cho từng event">Tính toán SLA</span>
+                    </h2>
+                    @if($canManage)
+                        <a href="{{ route('admin.blocked.index') }}" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs flex-shrink-0">
+                            <i class="fa-solid fa-lock"></i>
+                            <span>Ticket bị chặn</span>
+                        </a>
+                    @endif
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    @include('admin.partials.flow_cell', ['label' => '1. Chờ xử lý', 'value' => $logicCounts['pending'], 'tone' => 'slate', 'hint' => 'Event đã lưu, chưa đưa vào hàng đợi tính SLA', 'href' => null])
+                    @include('admin.partials.flow_cell', ['label' => '2. Trong hàng đợi', 'value' => $logicCounts['queued'], 'tone' => 'sky', 'hint' => 'Event đang chờ worker ticket-logic', 'href' => null])
+                    @include('admin.partials.flow_cell', ['label' => '3. Đang tính', 'value' => $logicCounts['processing'], 'tone' => 'amber', 'hint' => 'Worker đang tính SLA cho event', 'href' => null])
+                    @include('admin.partials.flow_cell', ['label' => '4. Event lỗi', 'value' => $logicCounts['failed'], 'tone' => 'rose', 'hint' => 'Event lỗi sau 4 lần thử', 'href' => $canManage ? route('admin.blocked.index') : null])
+                    @include('admin.partials.flow_cell', ['label' => '5. Ticket bị chặn', 'value' => $logicCounts['blocked_tickets'], 'tone' => 'rose', 'hint' => 'Ticket ngừng tính SLA vì có event lỗi', 'href' => $canManage ? route('admin.blocked.index') : null])
+                </div>
+            </div>
+
+            <div class="bg-white border border-slate-200/80 rounded-xl p-5 shadow-xs">
+                <div class="flex items-center justify-between mb-4">
+                    <h2 class="text-base font-bold text-slate-900 flex items-center space-x-2 min-w-0">
+                        <i class="fa-solid fa-rotate text-sky-600 flex-shrink-0"></i>
+                        <span class="truncate" title="Lệnh server gửi lên Freshdesk">Cập nhật lên Freshdesk</span>
+                    </h2>
+                    @if($canManage)
+                        <a href="{{ route('admin.outbound.index') }}" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs flex-shrink-0">
+                            <i class="fa-solid fa-list-check"></i>
+                            <span>Xem lệnh</span>
+                        </a>
+                    @endif
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    @include('admin.partials.flow_cell', ['label' => '1. Chờ gửi', 'value' => $outboundCounts['waiting'], 'tone' => 'slate', 'hint' => 'Lệnh mới, chưa gửi lần nào', 'href' => $canManage ? route('admin.outbound.index', ['state' => 'ready']) : null])
+                    @include('admin.partials.flow_cell', ['label' => '2. Đang retry', 'value' => $outboundCounts['retrying'], 'tone' => 'amber', 'hint' => 'Lệnh đã lỗi tạm thời, đang chờ thử lại', 'href' => $canManage ? route('admin.outbound.index', ['state' => 'retrying']) : null])
+                    @include('admin.partials.flow_cell', ['label' => '3. Đang xử lý', 'value' => $outboundCounts['running'], 'tone' => 'sky', 'hint' => 'Lệnh đang được gửi lên Freshdesk', 'href' => $canManage ? route('admin.outbound.index', ['state' => 'processing']) : null])
+                    @include('admin.partials.flow_cell', ['label' => '4. Failed', 'value' => $outboundCounts['failed'], 'tone' => 'rose', 'hint' => 'Lệnh đã dừng, cần xem nhóm lỗi', 'href' => $canManage ? route('admin.outbound.groups') : null])
+                    @include('admin.partials.flow_cell', ['label' => '5. Hoàn tất 24 giờ', 'value' => $outboundCounts['completed_24h'], 'tone' => 'emerald', 'hint' => 'Lệnh gửi thành công trong 24 giờ qua', 'href' => $canManage ? route('admin.outbound.index', ['state' => 'completed']) : null])
+                </div>
+            </div>
+        </div>
+    @endif
+
+
     <!-- System Log Files & Recent Audit Logs Grid -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <!-- System Log Files (1 col) -->
