@@ -102,6 +102,11 @@
                             <i class="fa-solid fa-rotate text-sky-600"></i>
                             <span>Đồng bộ Freshdesk</span>
                         </a>
+                        <a href="{{ route('admin.blocked.index') }}"
+                            class="flex items-center space-x-2 px-4 py-2.5 rounded-t-lg text-xs md:text-sm font-semibold transition-all border-b-2 whitespace-nowrap {{ request()->routeIs('admin.blocked.*') ? 'border-sky-600 text-sky-600 bg-sky-50/50' : 'border-transparent text-slate-600 hover:text-slate-900 hover:bg-slate-50' }}">
+                            <i class="fa-solid fa-lock text-sky-600"></i>
+                            <span>Ticket bị chặn</span>
+                        </a>
                     @endif
 
                     @if(session('admin_role') === 'super_admin')
