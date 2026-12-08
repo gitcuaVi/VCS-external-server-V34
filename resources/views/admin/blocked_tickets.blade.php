@@ -1,27 +1,12 @@
 @extends('admin.layout')
 
-@section('title', 'Đồng bộ Freshdesk — Ticket bị chặn')
+@section('title', 'Vận hành — Ticket bị chặn')
 
 @section('content')
 <div class="space-y-6">
-    <div>
-        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Đồng bộ Freshdesk</h1>
-        <p class="text-xs text-slate-500 mt-1">
-            Ticket có event xử lý lỗi sau 4 lần thử nên hệ thống ngừng tính SLA và đồng bộ cho ticket đó.
-            "Gỡ chặn" đưa các event lỗi về hàng chờ để xử lý lại theo đúng thứ tự thời gian.
-        </p>
-    </div>
+    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Vận hành</h1>
 
     @include('admin.partials.sync_tabs', ['active' => 'blocked'])
-
-    <div class="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-xs text-amber-900 space-y-1">
-        <div class="font-bold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Trước khi gỡ chặn</div>
-        <ul class="list-disc pl-5 space-y-1">
-            <li>Đọc cột "Lỗi" và sửa nguyên nhân trước (ví dụ chưa chạy migration, thiếu cấu hình). Nếu chưa sửa, ticket sẽ lỗi lại 4 lần và bị chặn lần nữa.</li>
-            <li>Mỗi event chạy trong một giao dịch nên event lỗi không để lại dữ liệu dở dang, chạy lại là an toàn.</li>
-            <li>Ticket đang ở chế độ replay không gỡ chặn nhanh được, cần liên hệ đội phát triển.</li>
-        </ul>
-    </div>
 
     <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
         <form action="{{ route('admin.blocked.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">

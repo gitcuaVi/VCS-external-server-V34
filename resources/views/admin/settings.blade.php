@@ -4,21 +4,7 @@
 
 @section('content')
 <div class="space-y-6">
-    <div>
-        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Cấu hình hệ thống</h1>
-        <p class="text-xs text-slate-500 mt-1">
-            Chỉnh các giá trị vận hành thay cho việc sửa .env. Lưu xong các worker áp dụng trong vòng 15 giây, không cần restart hay xin hạ tầng.
-        </p>
-    </div>
-
-    <div class="rounded-xl border border-amber-200 bg-amber-50 px-5 py-4 text-xs text-amber-900 space-y-1">
-        <div class="font-bold"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Lưu ý</div>
-        <ul class="list-disc pl-5 space-y-1">
-            <li>Giá trị ở đây <strong>ghi đè</strong> giá trị trong .env. Nút "Mặc định" đưa về giá trị .env.</li>
-            <li>Mật khẩu, API key và địa chỉ máy chủ không nằm ở đây, vẫn do hạ tầng quản lý trong .env.</li>
-            <li>Mọi thay đổi được ghi vào nhật ký audit (ai, giá trị cũ, giá trị mới).</li>
-        </ul>
-    </div>
+    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Cấu hình hệ thống</h1>
 
     <form id="settings-form" method="POST" action="{{ route('admin.settings.update') }}" class="space-y-6">
         @csrf

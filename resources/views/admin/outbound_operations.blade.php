@@ -1,11 +1,11 @@
 @extends('admin.layout')
 
-@section('title', 'Đồng bộ Freshdesk')
+@section('title', 'Vận hành — Lệnh gửi Freshdesk')
 
 @section('content')
 <div class="space-y-6">
     <div>
-        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Đồng bộ Freshdesk</h1>
+        <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Vận hành</h1>
         <p class="text-xs text-slate-500 mt-1">
             Các thao tác server gửi lên Freshdesk. Thao tác <strong>failed</strong> đã ngừng gửi lại:
             "Sync lại ticket" tạo một lần đồng bộ SLA mới; "Chạy lại" tạo bản sao của lệnh đổi Due Date / Group.
