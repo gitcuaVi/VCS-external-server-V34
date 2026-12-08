@@ -45,11 +45,11 @@ class AdminPipelineModalTest extends TestCase
         $this->operation('sync_sla', 'completed', ['ticket_id' => 92002, 'completed_at' => now()->subDays(3)]);
 
         $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
-            ->get('/admin/pipeline/outbound/completed')
+            ->getJson('/admin/pipeline/outbound/completed')
             ->assertOk()
-            ->assertSee((string) self::TICKET)
-            ->assertDontSee('92002')
-            ->assertSee('Hiện 1 / 1');
+            ->assertJsonPath('shown', 1)
+            ->assertJsonPath('total', 1)
+            ->assertJsonPath('items.0.ticket_id', self::TICKET);
     }
 
     public function test_logic_tabs_list_unfinished_events_without_any_action(): void
@@ -57,11 +57,11 @@ class AdminPipelineModalTest extends TestCase
         $this->event('pending', ['event_type' => 'status_changed']);
 
         $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
-            ->get('/admin/pipeline/logic/pending')
+            ->getJson('/admin/pipeline/logic/pending')
             ->assertOk()
-            ->assertSee((string) self::TICKET)
-            ->assertSee('status_changed')
-            ->assertDontSee('data-post', false);
+            ->assertJsonPath('items.0.ticket_id', self::TICKET)
+            ->assertJsonPath('items.0.title', 'status_changed')
+            ->assertJsonPath('items.0.actions', []);
     }
 
     public function test_blocked_tab_offers_retry_for_the_ticket(): void
@@ -69,12 +69,12 @@ class AdminPipelineModalTest extends TestCase
         $this->event('failed', ['last_error' => 'boom']);
         $this->outbox('blocked');
 
-        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
-            ->get('/admin/pipeline/logic/blocked')
+        $response = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->getJson('/admin/pipeline/logic/blocked')
             ->assertOk()
-            ->assertSee('boom')
-            ->assertSee(route('admin.blocked.unblock', self::TICKET), false)
-            ->assertSee('Thử lại');
+            ->assertJsonPath('items.0.actions.0.label', 'Thử lại')
+            ->assertJsonPath('items.0.actions.0.url', route('admin.blocked.unblock', self::TICKET));
+        $this->assertStringContainsString('boom', $response->json('items.0.detail'));
     }
 
     public function test_outbound_tabs_show_the_right_action_per_state(): void
@@ -83,12 +83,13 @@ class AdminPipelineModalTest extends TestCase
         $failed = $this->operation('sync_sla', 'failed', ['last_error' => 'status=405']);
         $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
 
-        $admin->get('/admin/pipeline/outbound/waiting')
-            ->assertSee(route('admin.outbound.stop', $waiting->operation_id), false)
-            ->assertSee('Dừng');
-        $admin->get('/admin/pipeline/outbound/failed')
-            ->assertSee(route('admin.outbound.resync', self::TICKET), false)
-            ->assertDontSee(route('admin.outbound.stop', $failed->operation_id), false);
+        $admin->getJson('/admin/pipeline/outbound/waiting')
+            ->assertJsonPath('items.0.actions.0.label', 'Dừng')
+            ->assertJsonPath('items.0.actions.0.url', route('admin.outbound.stop', $waiting->operation_id));
+        $admin->getJson('/admin/pipeline/outbound/failed')
+            ->assertJsonPath('items.0.actions.0.url', route('admin.outbound.resync', self::TICKET))
+            ->assertJsonCount(1, 'items.0.actions');
+        $this->assertNotSame($waiting->operation_id, $failed->operation_id);
     }
 
     public function test_stopping_a_waiting_operation_marks_it_failed_and_audits(): void

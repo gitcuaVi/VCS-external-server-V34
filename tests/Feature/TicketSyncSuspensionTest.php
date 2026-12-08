@@ -161,10 +161,10 @@ class TicketSyncSuspensionTest extends TestCase
 
         $this->assertSame(1, app(OutboundMonitorService::class)->stateCounts()['suspended']);
         $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
-            ->get('/admin/pipeline/outbound/suspended')
+            ->getJson('/admin/pipeline/outbound/suspended')
             ->assertOk()
-            ->assertSee((string) self::TICKET)
-            ->assertSee(route('admin.suspended.resume', self::TICKET), false);
+            ->assertJsonPath('items.0.ticket_id', self::TICKET)
+            ->assertJsonPath('items.0.actions.0.url', route('admin.suspended.resume', self::TICKET));
     }
 
     private function dispatched(string $type): FreshdeskOutboundOperation
