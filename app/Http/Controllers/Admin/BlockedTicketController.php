@@ -49,6 +49,6 @@ class BlockedTicketController extends Controller
             ['events_reset' => $resetEvents]
         );
 
-        return $this->actionResult($request, true, "Đã gỡ chặn ticket {$ticketId}: {$resetEvents} event sẽ được xử lý lại trong vòng một phút.");
+        return $this->actionResult($request, true, "Đã gỡ chặn ticket {$ticketId}: {$resetEvents} sự kiện sẽ được xử lý lại trong vòng một phút.");
     }
 }

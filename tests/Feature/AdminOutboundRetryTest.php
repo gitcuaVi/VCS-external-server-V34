@@ -51,7 +51,7 @@ class AdminOutboundRetryTest extends TestCase
             ->assertOk()
             ->assertSee((string) self::TICKET_ID)
             ->assertSee('status=405')
-            ->assertSee('Sync lại ticket');
+            ->assertSee('Đồng bộ lại ticket');
     }
 
     public function test_resync_creates_one_new_sync_and_supersedes_failed_copy(): void

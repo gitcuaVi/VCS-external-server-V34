@@ -16,6 +16,7 @@ use App\Services\Queue\TicketSyncSuspensionService;
 use App\Services\RocketChatService;
 use App\Services\Sla\AppTimerSyncService;
 use App\Services\Sla\TimerService;
+use App\Support\AdminLabels;
 use Carbon\Carbon;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -729,7 +730,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
 
         $suspensions->suspend(
             (int) $operation->ticket_id,
-            "Freshdesk trả {$exception->status} khi {$operation->operation_type}",
+            'Freshdesk trả '.$exception->status.' khi thực hiện lệnh "'.AdminLabels::operation($operation->operation_type).'"',
             $exception->status,
             TicketSyncSuspensionService::SYSTEM
         );

@@ -109,7 +109,7 @@ class TicketUnblockService
             ]);
 
         if ($reset === 0) {
-            throw new InvalidArgumentException("Ticket {$ticketId} không có event lỗi để gỡ chặn.");
+            throw new InvalidArgumentException("Ticket {$ticketId} không có sự kiện lỗi để gỡ chặn.");
         }
 
         $latestGeneration = (int) TicketEvent::query()->where('ticket_id', $ticketId)->max('logic_generation');

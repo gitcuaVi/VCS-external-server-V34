@@ -5,8 +5,7 @@
 @section('content')
 @php
     $fmt = fn ($value) => $value?->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y');
-    $stateLabels = ['failed' => 'failed (chưa xử lý)', 'acknowledged' => 'đã xử lý (ẩn)'];
-    $kindLabels = ['permanent' => 'Vĩnh viễn', 'transient' => 'Tạm thời', 'unknown' => 'Không rõ'];
+    $kindLabels = \App\Support\AdminLabels::ERROR_KIND_FILTER;
     // Which bulk buttons make sense for the rows shown.
     $selectable = in_array($state, ['failed', 'retrying', 'ready', 'acknowledged'], true);
 @endphp
@@ -15,8 +14,8 @@
         <div>
         <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Vận hành</h1>
         <p class="text-xs text-slate-500 mt-1">
-            Các thao tác server gửi lên Freshdesk. Thao tác <strong>failed</strong> đã ngừng gửi lại:
-            "Sync lại ticket" tạo một lần đồng bộ SLA mới; "Chạy lại" tạo bản sao của lệnh đổi Due Date / Group.
+            Các lệnh server gửi lên Freshdesk. Lệnh <strong>thất bại</strong> đã ngừng gửi lại:
+            "Đồng bộ lại ticket" tạo một lần đồng bộ SLA mới; "Chạy lại" tạo bản sao của lệnh đổi hạn xử lý hoặc đổi nhóm xử lý.
         </p>
         </div>
         <a href="{{ route('admin.dashboard') }}" class="flex-shrink-0 text-xs font-semibold text-sky-600 hover:text-sky-800 whitespace-nowrap">
@@ -32,7 +31,7 @@
                 <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Trạng thái</label>
                 <select name="state" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
                     @foreach($states as $option)
-                        <option value="{{ $option }}" @selected($state === $option)>{{ $stateLabels[$option] ?? $option }}</option>
+                        <option value="{{ $option }}" @selected($state === $option)>{{ \App\Support\AdminLabels::operationState($option) }}</option>
                     @endforeach
                 </select>
             </div>
@@ -41,7 +40,7 @@
                 <select name="type" class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
                     <option value="">Tất cả</option>
                     @foreach($types as $option)
-                        <option value="{{ $option }}" @selected($type === $option)>{{ $option }}</option>
+                        <option value="{{ $option }}" @selected($type === $option)>{{ \App\Support\AdminLabels::operation($option) }}</option>
                     @endforeach
                 </select>
             </div>
@@ -75,7 +74,7 @@
             <div id="bulk-bar" class="hidden items-center gap-2 bg-white border border-sky-200 rounded-xl px-4 py-2 shadow-xs">
                 <span class="text-xs font-semibold text-slate-700">Đã chọn <strong id="bulk-count">0</strong> / tối đa {{ $bulkLimit }}</span>
                 @if($state === 'failed')
-                    <button type="button" data-bulk="retry" data-confirm="Chạy lại các dòng đã chọn? Lỗi vĩnh viễn như 400 sẽ lại failed nếu chưa sửa nguyên nhân."
+                    <button type="button" data-bulk="retry" data-confirm="Chạy lại các dòng đã chọn? Lỗi cố định như 400 sẽ lại thất bại nếu chưa sửa nguyên nhân."
                         class="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
                         <i class="fa-solid fa-play mr-1"></i> Chạy lại
                     </button>
@@ -84,12 +83,12 @@
                         <i class="fa-solid fa-check mr-1"></i> Đã xử lý
                     </button>
                 @elseif($state === 'acknowledged')
-                    <button type="button" data-bulk="unack" data-confirm="Đưa các dòng đã chọn trở lại danh sách failed?"
+                    <button type="button" data-bulk="unack" data-confirm="Đưa các dòng đã chọn trở lại danh sách thất bại?"
                         class="bg-slate-600 hover:bg-slate-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
                         <i class="fa-solid fa-rotate-left mr-1"></i> Bỏ đánh dấu
                     </button>
                 @else
-                    <button type="button" data-bulk="stop" data-confirm="Dừng các lệnh đã chọn? Chúng chuyển sang Failed và có thể chạy lại."
+                    <button type="button" data-bulk="stop" data-confirm="Dừng các lệnh đã chọn? Chúng chuyển sang trạng thái thất bại và có thể chạy lại."
                         class="bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
                         <i class="fa-solid fa-stop mr-1"></i> Dừng
                     </button>
@@ -132,7 +131,7 @@
                             <td class="px-4 py-3"><input type="checkbox" value="{{ $op->operation_id }}" data-select class="h-4 w-4 rounded border-slate-300 text-sky-600 focus:ring-sky-500"></td>
                         @endif
                         <td class="px-4 py-3 font-mono font-semibold text-slate-900">{{ $op->ticket_id }}</td>
-                        <td class="px-4 py-3 text-slate-700">{{ $op->operation_type }}</td>
+                        <td class="px-4 py-3 text-slate-700" title="{{ $op->operation_type }}">{{ \App\Support\AdminLabels::operation($op->operation_type) }}</td>
                         <td class="px-4 py-3 text-slate-600 max-w-md break-words">{{ \Illuminate\Support\Str::limit((string) $op->last_error, 300) }}</td>
                         <td class="px-4 py-3 whitespace-nowrap text-slate-600">
                             {{ $op->attempt_count }}
@@ -146,7 +145,7 @@
                             <div class="flex items-center justify-end gap-2">
                             @if($op->acknowledged_at)
                                 <form method="POST" action="{{ route('admin.outbound.unack', $op->operation_id) }}"
-                                    onsubmit="return confirm('Đưa dòng này trở lại danh sách failed?')">
+                                    onsubmit="return confirm('Đưa dòng này trở lại danh sách thất bại?')">
                                     @csrf
                                     <button type="submit" class="bg-slate-600 hover:bg-slate-700 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors">
                                         <i class="fa-solid fa-rotate-left mr-1"></i> Bỏ đánh dấu
@@ -163,10 +162,10 @@
                                 </form>
                             @elseif($op->state === 'failed' && $op->operation_type === 'sync_sla')
                                 <form method="POST" action="{{ route('admin.outbound.resync', $op->ticket_id) }}"
-                                    onsubmit="return confirm('Sync lại ticket {{ $op->ticket_id }} lên Freshdesk?')">
+                                    onsubmit="return confirm('Đồng bộ lại ticket {{ $op->ticket_id }} lên Freshdesk?')">
                                     @csrf
                                     <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors">
-                                        <i class="fa-solid fa-rotate mr-1"></i> Sync lại ticket
+                                        <i class="fa-solid fa-rotate mr-1"></i> Đồng bộ lại ticket
                                     </button>
                                 </form>
                             @elseif($op->state === 'completed' && $op->operation_type === 'create_followup_ticket' && ! empty($op->payload['link_note_error']))
@@ -215,7 +214,7 @@
                                 </div>
                                 @if($op->payload)
                                     <div>
-                                        <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Payload</div>
+                                        <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Dữ liệu gửi đi (payload)</div>
                                         <pre class="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-700 bg-white border border-slate-200 rounded-lg p-3">{{ \Illuminate\Support\Str::limit((string) json_encode($op->payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT), 3000) }}</pre>
                                     </div>
                                 @endif

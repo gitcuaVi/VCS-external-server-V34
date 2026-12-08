@@ -119,7 +119,7 @@ class OutboundMonitorService
             ) === $groupId);
 
         if ($operations->isEmpty()) {
-            throw new InvalidArgumentException('Nhóm lỗi này không còn thao tác failed nào.');
+            throw new InvalidArgumentException('Nhóm lỗi này không còn lệnh thất bại nào.');
         }
 
         return $this->rerun($operations);

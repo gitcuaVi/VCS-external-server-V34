@@ -58,8 +58,8 @@ class PipelineController extends Controller
                 'icon' => 'fa-play',
                 'tone' => 'amber',
                 'url' => route('admin.outbound.retry_all'),
-                'confirm' => 'Chạy lại mọi lệnh failed (tối đa '.OutboundMonitorService::BULK_RETRY_LIMIT.' ticket mỗi lần)? '
-                    .'Lỗi vĩnh viễn như 400 sẽ lại failed nếu chưa sửa nguyên nhân. Ticket ngừng đồng bộ bị bỏ qua.',
+                'confirm' => 'Chạy lại mọi lệnh thất bại (tối đa '.OutboundMonitorService::BULK_RETRY_LIMIT.' ticket mỗi lần)? '
+                    .'Lỗi cố định như 400 sẽ lại thất bại nếu chưa sửa nguyên nhân. Ticket ngừng đồng bộ bị bỏ qua.',
             ]] : [],
         ]);
     }

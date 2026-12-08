@@ -133,7 +133,7 @@ class OutboundRetryService
 
         if ($operation->state !== 'failed'
             || ! in_array($operation->operation_type, self::RETRYABLE_COMMANDS, true)) {
-            throw new InvalidArgumentException('Chỉ chạy lại được lệnh đổi Due Date / Group đang failed.');
+            throw new InvalidArgumentException('Chỉ chạy lại được lệnh đổi hạn xử lý hoặc đổi nhóm xử lý đang thất bại.');
         }
 
         if (! $this->isLatestCommand($operation)) {

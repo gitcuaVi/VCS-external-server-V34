@@ -32,8 +32,8 @@
             <thead class="bg-slate-50 text-left text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                 <tr>
                     <th class="px-4 py-3">Ticket</th>
-                    <th class="px-4 py-3 whitespace-nowrap">Event lỗi</th>
-                    <th class="px-4 py-3">Event đầu tiên</th>
+                    <th class="px-4 py-3 whitespace-nowrap">Sự kiện lỗi</th>
+                    <th class="px-4 py-3">Sự kiện lỗi đầu tiên</th>
                     <th class="px-4 py-3">Lỗi</th>
                     <th class="px-4 py-3 whitespace-nowrap">Hàng đợi</th>
                     <th class="px-4 py-3 whitespace-nowrap">Từ lúc</th>
@@ -47,22 +47,22 @@
                         <td class="px-4 py-3 text-slate-700">
                             <span class="inline-flex items-center rounded-full bg-rose-50 border border-rose-200 text-rose-700 font-semibold px-2.5 py-0.5">{{ $ticket->failed_count }}</span>
                         </td>
-                        <td class="px-4 py-3 text-slate-700 font-mono">{{ $ticket->first_event_type }}</td>
+                        <td class="px-4 py-3 text-slate-700" title="{{ $ticket->first_event_type }}">{{ \App\Support\AdminLabels::event($ticket->first_event_type) }}</td>
                         <td class="px-4 py-3 text-slate-600 max-w-md break-words" title="{{ $ticket->last_error }}">{{ \Illuminate\Support\Str::limit((string) $ticket->last_error, 300) }}</td>
                         <td class="px-4 py-3 whitespace-nowrap">
                             @if($ticket->replay_locked)
-                                <span class="inline-flex items-center rounded-full bg-violet-50 border border-violet-200 text-violet-700 font-semibold px-2.5 py-0.5">replay</span>
+                                <span class="inline-flex items-center rounded-full bg-violet-50 border border-violet-200 text-violet-700 font-semibold px-2.5 py-0.5">Tái xử lý (replay)</span>
                             @else
-                                <span class="text-slate-600">{{ $ticket->outbox_state ?? '—' }}</span>
+                                <span class="text-slate-600">{{ $ticket->outbox_state ? \App\Support\AdminLabels::queueState($ticket->outbox_state) : '—' }}</span>
                             @endif
                         </td>
                         <td class="px-4 py-3 whitespace-nowrap text-slate-600">{{ $ticket->first_event_at ? \Illuminate\Support\Carbon::parse($ticket->first_event_at, config('app.timezone'))->timezone(config('app.display_timezone'))->format('H:i d/m/Y') : '—' }}</td>
                         <td class="px-4 py-3 text-right whitespace-nowrap">
                             @if($ticket->replay_locked)
-                                <span class="text-[11px] text-slate-400" title="Cần đội phát triển xử lý">Đang replay</span>
+                                <span class="text-[11px] text-slate-400" title="Cần đội phát triển xử lý">Đang tái xử lý</span>
                             @else
                                 <form method="POST" action="{{ route('admin.blocked.unblock', $ticket->ticket_id) }}"
-                                    onsubmit="return confirm('Gỡ chặn ticket {{ $ticket->ticket_id }}? {{ $ticket->failed_count }} event lỗi sẽ được xử lý lại. Hãy chắc chắn đã sửa nguyên nhân lỗi.')">
+                                    onsubmit="return confirm('Gỡ chặn ticket {{ $ticket->ticket_id }}? {{ $ticket->failed_count }} sự kiện lỗi sẽ được xử lý lại. Hãy chắc chắn đã sửa nguyên nhân lỗi.')">
                                     @csrf
                                     <button type="submit" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors">
                                         <i class="fa-solid fa-lock-open mr-1"></i> Gỡ chặn

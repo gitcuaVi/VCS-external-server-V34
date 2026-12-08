@@ -37,8 +37,8 @@
                 <tr>
                     <th class="px-4 py-3">Ticket</th>
                     <th class="px-4 py-3">Lý do</th>
-                    <th class="px-4 py-3 whitespace-nowrap">Mã Freshdesk</th>
-                    <th class="px-4 py-3">Bởi</th>
+                    <th class="px-4 py-3 whitespace-nowrap">Mã phản hồi</th>
+                    <th class="px-4 py-3">Người thực hiện</th>
                     <th class="px-4 py-3 whitespace-nowrap">Từ lúc</th>
                     <th class="px-4 py-3"></th>
                 </tr>

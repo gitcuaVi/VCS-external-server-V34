@@ -6,6 +6,7 @@ use App\Models\FreshdeskOutboundOperation;
 use App\Models\TicketEvent;
 use App\Models\TicketSyncSuspension;
 use App\Services\Queue\OutboundRetryService;
+use App\Support\AdminLabels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
@@ -23,19 +24,19 @@ class PipelineRowPresenter
     {
         $detail = [
             'Ticket' => $event->ticket_id,
-            'Loại event' => $event->event_type,
-            'Trạng thái' => $event->status,
+            'Loại sự kiện' => AdminLabels::eventWithCode($event->event_type),
+            'Trạng thái' => AdminLabels::eventState($event->status),
             'Lần thử' => $event->attempt_count,
             'Nhận lúc' => $this->time($event->received_at),
-            'Thời điểm event' => $this->time($event->event_timestamp),
+            'Thời điểm sự kiện' => $this->time($event->event_timestamp),
         ];
 
         return [
             'key' => 'event-'.$event->getKey(),
             'ticket_id' => (int) $event->ticket_id,
-            'title' => (string) $event->event_type,
+            'title' => AdminLabels::event($event->event_type),
             'subtitle' => 'Nhận lúc '.$this->time($event->received_at),
-            'badge' => $this->badge($event->status, 'slate'),
+            'badge' => $this->badge(AdminLabels::eventState($event->status), 'slate'),
             'detail' => $this->detail($detail, $event->last_error),
             'actions' => [],
         ];
@@ -49,29 +50,29 @@ class PipelineRowPresenter
     {
         $detail = [
             'Ticket' => $row->ticket_id,
-            'Event lỗi' => $row->failed_count,
-            'Event đầu tiên' => $row->first_event_type,
-            'Hàng đợi' => $row->replay_locked ? 'replay' : ($row->outbox_state ?? '—'),
+            'Sự kiện lỗi' => $row->failed_count,
+            'Sự kiện lỗi đầu tiên' => AdminLabels::eventWithCode($row->first_event_type),
+            'Hàng đợi' => $row->replay_locked ? AdminLabels::queueState('replay') : ($row->outbox_state ? AdminLabels::queueState($row->outbox_state) : '—'),
             'Bị chặn từ' => $this->time($row->first_event_at),
         ];
 
         $actions = [];
         if ($canAct && ! $row->replay_locked) {
             $actions[] = [
-                'label' => 'Thử lại',
-                'icon' => 'fa-rotate-right',
+                'label' => 'Gỡ chặn',
+                'icon' => 'fa-lock-open',
                 'tone' => 'amber',
                 'url' => route('admin.blocked.unblock', $row->ticket_id),
-                'confirm' => "Thử lại ticket {$row->ticket_id}? {$row->failed_count} event lỗi sẽ được tính lại. Hãy chắc chắn đã sửa nguyên nhân lỗi.",
+                'confirm' => "Gỡ chặn ticket {$row->ticket_id}? {$row->failed_count} sự kiện lỗi sẽ được tính lại. Hãy chắc chắn đã sửa nguyên nhân lỗi.",
             ];
         }
 
         return [
             'key' => 'blocked-'.$row->ticket_id,
             'ticket_id' => (int) $row->ticket_id,
-            'title' => $row->failed_count.' event lỗi',
+            'title' => $row->failed_count.' sự kiện lỗi',
             'subtitle' => Str::limit((string) $row->last_error, 70),
-            'badge' => $row->replay_locked ? $this->badge('replay', 'violet') : $this->badge('bị chặn', 'rose'),
+            'badge' => $row->replay_locked ? $this->badge('Tái xử lý', 'violet') : $this->badge('Bị chặn', 'rose'),
             'detail' => $this->detail($detail, $row->last_error),
             'actions' => $actions,
             'note' => $row->replay_locked ? 'Ticket đang ở chế độ replay, cần đội phát triển xử lý.' : null,
@@ -89,7 +90,7 @@ class PipelineRowPresenter
         $retrying = $operation->state === 'ready' && $operation->last_error !== null;
         $detail = [
             'Ticket' => $operation->ticket_id,
-            'Loại lệnh' => $operation->operation_type,
+            'Loại lệnh' => AdminLabels::operationWithCode($operation->operation_type),
             'Trạng thái' => $this->operationState($operation, $retrying)['label'],
             'Lần thử' => $operation->attempt_count,
             'Thử tiếp lúc' => $retrying ? $this->time($operation->available_at) : null,
@@ -103,7 +104,7 @@ class PipelineRowPresenter
         return [
             'key' => 'op-'.$operation->operation_id,
             'ticket_id' => (int) $operation->ticket_id,
-            'title' => (string) $operation->operation_type,
+            'title' => AdminLabels::operation($operation->operation_type),
             'subtitle' => $retrying
                 ? 'Lần '.$operation->attempt_count.' · thử tiếp '.$this->time($operation->available_at)
                 : 'Cập nhật '.$this->time($operation->updated_at),
@@ -173,8 +174,8 @@ class PipelineRowPresenter
     {
         $detail = [
             'Ticket' => $suspension->ticket_id,
-            'Mã Freshdesk' => $suspension->http_status,
-            'Bởi' => $suspension->suspended_by,
+            'Mã phản hồi' => $suspension->http_status,
+            'Người thực hiện' => $suspension->suspended_by,
             'Từ lúc' => $this->time($suspension->suspended_at),
         ];
 
@@ -183,7 +184,7 @@ class PipelineRowPresenter
             'ticket_id' => (int) $suspension->ticket_id,
             'title' => 'Ngừng đồng bộ',
             'subtitle' => Str::limit((string) $suspension->reason, 70),
-            'badge' => $this->badge('ngừng', 'amber'),
+            'badge' => $this->badge('Ngừng', 'amber'),
             'detail' => $this->detail($detail, $suspension->reason),
             'actions' => $canAct ? [[
                 'label' => 'Bật lại',
@@ -209,17 +210,17 @@ class PipelineRowPresenter
                 'icon' => 'fa-stop',
                 'tone' => 'rose',
                 'url' => route('admin.outbound.stop', $operation->operation_id),
-                'confirm' => "Dừng {$operation->operation_type} của ticket {$operation->ticket_id}? Lệnh sẽ chuyển sang Failed và có thể chạy lại.",
+                'confirm' => 'Dừng lệnh "'.AdminLabels::operation($operation->operation_type).'" của ticket '.$operation->ticket_id.'? Lệnh sẽ chuyển sang trạng thái thất bại và có thể chạy lại.',
             ];
         }
 
         if ($operation->state === 'failed' && $operation->operation_type === 'sync_sla') {
             $actions[] = [
-                'label' => 'Sync lại ticket',
+                'label' => 'Đồng bộ lại ticket',
                 'icon' => 'fa-rotate',
                 'tone' => 'sky',
                 'url' => route('admin.outbound.resync', $operation->ticket_id),
-                'confirm' => "Sync lại ticket {$operation->ticket_id} lên Freshdesk?",
+                'confirm' => "Đồng bộ lại ticket {$operation->ticket_id} lên Freshdesk?",
             ];
         } elseif ($operation->state === 'failed' && isset($retryableIds[$operation->operation_id])) {
             $actions[] = [
@@ -227,7 +228,7 @@ class PipelineRowPresenter
                 'icon' => 'fa-play',
                 'tone' => 'amber',
                 'url' => route('admin.outbound.retry', $operation->operation_id),
-                'confirm' => "Chạy lại {$operation->operation_type} cho ticket {$operation->ticket_id}?",
+                'confirm' => 'Chạy lại lệnh "'.AdminLabels::operation($operation->operation_type).'" cho ticket '.$operation->ticket_id.'?',
             ];
         }
 
@@ -252,9 +253,9 @@ class PipelineRowPresenter
     private function operationState(FreshdeskOutboundOperation $operation, bool $retrying): array
     {
         return match (true) {
-            $operation->state === 'failed' => ['label' => 'Failed', 'tone' => 'rose'],
+            $operation->state === 'failed' => ['label' => 'Thất bại', 'tone' => 'rose'],
             $operation->state === 'completed' => ['label' => 'Hoàn tất', 'tone' => 'emerald'],
-            $retrying => ['label' => 'Đang retry', 'tone' => 'amber'],
+            $retrying => ['label' => 'Đang thử lại', 'tone' => 'amber'],
             $operation->state === 'ready' => ['label' => 'Chờ gửi', 'tone' => 'slate'],
             default => ['label' => 'Đang xử lý', 'tone' => 'sky'],
         };

@@ -139,7 +139,7 @@ class AdminPipelineModalTest extends TestCase
             ->getJson('/admin/pipeline/logic/pending')
             ->assertOk()
             ->assertJsonPath('items.0.ticket_id', self::TICKET)
-            ->assertJsonPath('items.0.title', 'status_changed')
+            ->assertJsonPath('items.0.title', 'Đổi trạng thái')
             ->assertJsonPath('items.0.actions', []);
     }
 
@@ -151,7 +151,7 @@ class AdminPipelineModalTest extends TestCase
         $response = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
             ->getJson('/admin/pipeline/logic/blocked')
             ->assertOk()
-            ->assertJsonPath('items.0.actions.0.label', 'Thử lại')
+            ->assertJsonPath('items.0.actions.0.label', 'Gỡ chặn')
             ->assertJsonPath('items.0.actions.0.url', route('admin.blocked.unblock', self::TICKET));
         $this->assertStringContainsString('boom', $response->json('items.0.detail'));
     }
@@ -180,7 +180,7 @@ class AdminPipelineModalTest extends TestCase
             ->assertOk();
 
         $labels = array_column($response->json('items.0.actions'), 'label');
-        $this->assertSame(['Sync lại ticket', 'Đã xử lý', 'Ngừng đồng bộ ticket'], $labels);
+        $this->assertSame(['Đồng bộ lại ticket', 'Đã xử lý', 'Ngừng đồng bộ ticket'], $labels);
         $suspend = $response->json('items.0.actions.2');
         $this->assertSame(route('admin.suspended.store'), $suspend['url']);
         $this->assertSame(self::TICKET, $suspend['fields']['ticket_id']);

@@ -10,9 +10,9 @@
 
     @php
         $kinds = [
-            'permanent' => ['label' => 'Vĩnh viễn', 'class' => 'bg-rose-50 border-rose-200 text-rose-700', 'hint' => 'Freshdesk từ chối hẳn. Chạy lại chỉ có ích sau khi sửa nguyên nhân.'],
-            'transient' => ['label' => 'Tạm thời', 'class' => 'bg-amber-50 border-amber-200 text-amber-700', 'hint' => 'Lỗi mạng hoặc Freshdesk quá tải đã hết thời gian retry. Chạy lại thường thành công.'],
-            'unknown' => ['label' => 'Không rõ', 'class' => 'bg-slate-50 border-slate-200 text-slate-600', 'hint' => 'Thông báo lỗi không có mã HTTP.'],
+            'permanent' => ['label' => 'Cố định', 'class' => 'bg-rose-50 border-rose-200 text-rose-700', 'hint' => 'Freshdesk từ chối hẳn, không tự hết. Chạy lại chỉ có ích sau khi sửa nguyên nhân.'],
+            'transient' => ['label' => 'Tạm thời', 'class' => 'bg-amber-50 border-amber-200 text-amber-700', 'hint' => 'Lỗi mạng hoặc Freshdesk quá tải, đã hết thời gian thử lại. Chạy lại thường thành công.'],
+            'unknown' => ['label' => 'Chưa rõ', 'class' => 'bg-slate-50 border-slate-200 text-slate-600', 'hint' => 'Thông báo lỗi không có mã HTTP.'],
         ];
     @endphp
 
@@ -26,7 +26,7 @@
                     <th class="px-4 py-3 whitespace-nowrap">Loại lỗi</th>
                     <th class="px-4 py-3 whitespace-nowrap">Số ticket</th>
                     <th class="px-4 py-3">Ví dụ ticket</th>
-                    <th class="px-4 py-3 whitespace-nowrap">Gần nhất</th>
+                    <th class="px-4 py-3 whitespace-nowrap">Lần gần nhất</th>
                     <th class="px-4 py-3"></th>
                 </tr>
             </thead>
@@ -35,7 +35,7 @@
                     @php $kind = $kinds[$group['kind']]; @endphp
                     <tr class="hover:bg-slate-50/60">
                         <td class="px-4 py-3 text-slate-600 max-w-md break-words" title="{{ $group['example'] }}">{{ \Illuminate\Support\Str::limit($group['signature'], 220) }}</td>
-                        <td class="px-4 py-3 text-slate-700 font-mono">{{ $group['operation_type'] }}</td>
+                        <td class="px-4 py-3 text-slate-700" title="{{ $group['operation_type'] }}">{{ \App\Support\AdminLabels::operation($group['operation_type']) }}</td>
                         <td class="px-4 py-3 whitespace-nowrap">
                             <span title="{{ $kind['hint'] }}" class="inline-flex items-center rounded-full border font-semibold px-2.5 py-0.5 {{ $kind['class'] }}">{{ $kind['label'] }}</span>
                         </td>
@@ -60,7 +60,7 @@
                     <tr>
                         <td colspan="7" class="px-4 py-10 text-center text-slate-500">
                             <i class="fa-solid fa-circle-check text-emerald-500 text-lg block mb-2"></i>
-                            Không có thao tác failed nào.
+                            Không có lệnh thất bại nào.
                         </td>
                     </tr>
                 @endforelse

@@ -52,7 +52,7 @@ class SystemSettingsController extends Controller
             array_map(static fn (array $change) => $change['new'], $changes)
         );
 
-        return back()->with('success', 'Đã lưu '.count($changes).' cấu hình. Worker áp dụng trong vòng 15 giây, không cần restart.');
+        return back()->with('success', 'Đã lưu '.count($changes).' cấu hình. Hệ thống áp dụng trong vòng 15 giây, không cần khởi động lại.');
     }
 
     public function reset(Request $request): RedirectResponse

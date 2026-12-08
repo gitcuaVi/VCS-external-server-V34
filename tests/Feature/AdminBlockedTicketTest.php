@@ -146,7 +146,7 @@ class AdminBlockedTicketTest extends TestCase
         $this->outbox('blocked', ['dispatch_kind' => 'replay']);
 
         $page = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
-        $page->get('/admin/blocked-tickets')->assertOk()->assertSee('Đang replay');
+        $page->get('/admin/blocked-tickets')->assertOk()->assertSee('Đang tái xử lý');
         $page->post('/admin/blocked-tickets/'.self::TICKET_ID.'/unblock')->assertSessionHas('error');
 
         $this->assertSame('failed', $event->fresh()->status);

@@ -87,7 +87,7 @@
     const PIPELINE = {
         logic: {
             title: 'Tính toán SLA',
-            source: 'Worker: ticket-logic · bảng ticket_events',
+            source: 'Tiến trình tính SLA · hàng đợi ticket-logic',
             icon: 'fa-calculator',
             iconBox: 'bg-emerald-50 border-emerald-200 text-emerald-600',
             tabs: [
@@ -99,14 +99,14 @@
         },
         outbound: {
             title: 'Cập nhật lên Freshdesk',
-            source: 'Worker: freshdesk-outbound · bảng freshdesk_outbound_operations',
+            source: 'Tiến trình gửi Freshdesk · hàng đợi freshdesk-outbound',
             icon: 'fa-rotate',
             iconBox: 'bg-sky-50 border-sky-200 text-sky-600',
             tabs: [
                 { id: 'waiting', label: '1. Chờ gửi', color: 'bg-slate-400', count: {{ $outboundCounts['waiting'] }} },
-                { id: 'retrying', label: '2. Đang retry', color: 'bg-amber-500', count: {{ $outboundCounts['retrying'] }} },
+                { id: 'retrying', label: '2. Đang thử lại', color: 'bg-amber-500', count: {{ $outboundCounts['retrying'] }} },
                 { id: 'running', label: '3. Đang xử lý', color: 'bg-sky-500', count: {{ $outboundCounts['running'] }} },
-                { id: 'failed', label: '4. Failed', color: 'bg-rose-500', count: {{ $outboundCounts['failed'] }} },
+                { id: 'failed', label: '4. Thất bại', color: 'bg-rose-500', count: {{ $outboundCounts['failed'] }} },
                 { id: 'suspended', label: '5. Ngừng đồng bộ', color: 'bg-orange-500', count: {{ $outboundCounts['suspended'] }} },
                 { id: 'completed', label: '6. Hoàn tất 24 giờ', color: 'bg-emerald-500', count: {{ $outboundCounts['completed_24h'] }} },
             ],

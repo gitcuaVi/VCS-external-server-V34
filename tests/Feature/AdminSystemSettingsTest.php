@@ -38,8 +38,8 @@ class AdminSystemSettingsTest extends TestCase
         $this->asAdmin(AdminUser::ROLE_SUPER_ADMIN)
             ->get('/admin/settings')
             ->assertOk()
-            ->assertSee('Thời gian retry tối đa')
-            ->assertSee('Bật Reopen Lifecycle')
+            ->assertSee('Thời gian thử lại tối đa')
+            ->assertSee('Bật tự động mở lại ticket')
             ->assertDontSee('super-secret-key-123')
             ->assertDontSee('FRESHDESK_API_KEY');
     }

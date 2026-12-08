@@ -9,6 +9,7 @@ use App\Services\AdminAuditService;
 use App\Services\Queue\OutboundBulkService;
 use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
+use App\Support\AdminLabels;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -150,7 +151,7 @@ class OutboundOperationController extends Controller
         $request->validate(['note' => ['nullable', 'string', 'max:255']]);
         $changed = $this->bulk->acknowledge([$operationId], $request->input('note'), $this->actor($request));
         if ($changed !== 1) {
-            return $this->actionResult($request, false, 'Chỉ đánh dấu được lệnh đang failed và chưa xử lý.');
+            return $this->actionResult($request, false, 'Chỉ đánh dấu được lệnh đang thất bại và chưa xử lý.');
         }
 
         $this->audit->record($request, 'outbound.acknowledge', 'outbound_operation', null, null, [
@@ -158,7 +159,7 @@ class OutboundOperationController extends Controller
             'note' => $request->input('note'),
         ]);
 
-        return $this->actionResult($request, true, 'Đã đánh dấu đã xử lý. Dòng này được ẩn khỏi danh sách failed.');
+        return $this->actionResult($request, true, 'Đã đánh dấu đã xử lý. Dòng này được ẩn khỏi danh sách thất bại.');
     }
 
     public function unacknowledge(Request $request, string $operationId): RedirectResponse|JsonResponse
@@ -169,7 +170,7 @@ class OutboundOperationController extends Controller
 
         $this->audit->record($request, 'outbound.unacknowledge', 'outbound_operation', null, null, ['operation_id' => $operationId]);
 
-        return $this->actionResult($request, true, 'Đã đưa lệnh trở lại danh sách failed.');
+        return $this->actionResult($request, true, 'Đã đưa lệnh trở lại danh sách thất bại.');
     }
 
     public function bulkAction(Request $request): RedirectResponse
@@ -185,7 +186,7 @@ class OutboundOperationController extends Controller
 
         [$summary, $message] = match ($input['action']) {
             'ack' => $this->summarise(['changed' => $this->bulk->acknowledge($ids, $input['note'] ?? null, $actor)], 'Đã đánh dấu đã xử lý %d dòng.'),
-            'unack' => $this->summarise(['changed' => $this->bulk->unacknowledge($ids)], 'Đã đưa %d dòng trở lại danh sách failed.'),
+            'unack' => $this->summarise(['changed' => $this->bulk->unacknowledge($ids)], 'Đã đưa %d dòng trở lại danh sách thất bại.'),
             'stop' => $this->summarise($this->bulk->stop($ids, $actor), 'Đã dừng %d lệnh đang chờ gửi.', 'stopped'),
             default => $this->summarise($this->bulk->retry($ids), 'Đã xếp lịch chạy lại %d ticket.', 'queued'),
         };
@@ -249,7 +250,7 @@ Request $request, string $operationId): RedirectResponse|JsonResponse
             ['operation_type' => $operation->operation_type]
         );
 
-        return $this->actionResult($request, true, "Đã dừng {$operation->operation_type} của ticket {$operation->ticket_id}. Lệnh nằm trong danh sách Failed, có thể chạy lại.");
+        return $this->actionResult($request, true, 'Đã dừng lệnh "'.AdminLabels::operation($operation->operation_type).'" của ticket '.$operation->ticket_id.'. Lệnh nằm trong danh sách thất bại, có thể chạy lại.');
     }
 
     public function resyncTicket(Request $request, int $ticketId): RedirectResponse|JsonResponse
@@ -269,7 +270,7 @@ Request $request, string $operationId): RedirectResponse|JsonResponse
             ['operation_id' => $operation->operation_id]
         );
 
-        return $this->actionResult($request, true, "Đã xếp lịch sync lại ticket {$ticketId}.");
+        return $this->actionResult($request, true, "Đã xếp lịch đồng bộ lại ticket {$ticketId}.");
     }
 
     public function retryFollowupNote(Request $request, string $operationId): RedirectResponse
@@ -309,6 +310,6 @@ Request $request, string $operationId): RedirectResponse|JsonResponse
             ['operation_id' => $operation->operation_id, 'operation_type' => $operation->operation_type]
         );
 
-        return $this->actionResult($request, true, "Đã xếp lịch chạy lại {$operation->operation_type} cho ticket {$operation->ticket_id}.");
+        return $this->actionResult($request, true, 'Đã xếp lịch chạy lại lệnh "'.AdminLabels::operation($operation->operation_type).'" cho ticket '.$operation->ticket_id.'.');
     }
 }
