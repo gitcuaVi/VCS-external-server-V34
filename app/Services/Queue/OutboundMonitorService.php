@@ -35,7 +35,7 @@ class OutboundMonitorService
                 "SUM(CASE WHEN state = 'ready' AND last_error IS NULL THEN 1 ELSE 0 END) AS waiting,
                  SUM(CASE WHEN state = 'ready' AND last_error IS NOT NULL THEN 1 ELSE 0 END) AS retrying,
                  SUM(CASE WHEN state IN ('dispatched', 'processing') THEN 1 ELSE 0 END) AS running,
-                 SUM(CASE WHEN state = 'failed' THEN 1 ELSE 0 END) AS failed"
+                 SUM(CASE WHEN state = 'failed' AND acknowledged_at IS NULL THEN 1 ELSE 0 END) AS failed"
             )
             ->first();
 
@@ -63,7 +63,7 @@ class OutboundMonitorService
         $groups = [];
 
         FreshdeskOutboundOperation::query()
-            ->where('state', 'failed')
+            ->openFailed()
             ->orderByDesc('updated_at')
             ->limit(self::GROUP_SCAN_LIMIT)
             ->get(['operation_id', 'ticket_id', 'operation_type', 'last_error', 'updated_at'])
@@ -109,7 +109,7 @@ class OutboundMonitorService
     public function retryGroup(string $groupId): array
     {
         $operations = FreshdeskOutboundOperation::query()
-            ->where('state', 'failed')
+            ->openFailed()
             ->orderByDesc('updated_at')
             ->limit(self::GROUP_SCAN_LIMIT)
             ->get()
@@ -122,6 +122,18 @@ class OutboundMonitorService
             throw new InvalidArgumentException('Nhóm lỗi này không còn thao tác failed nào.');
         }
 
+        return $this->rerun($operations);
+    }
+
+    /**
+     * Re-run the given failed operations, at most BULK_RETRY_LIMIT tickets per call.
+     * Suspended tickets, vanished tickets and commands with a newer twin are skipped.
+     *
+     * @param  iterable<FreshdeskOutboundOperation>  $operations
+     * @return array{queued: int, skipped: int, capped: bool}
+     */
+    public function rerun(iterable $operations): array
+    {
         $queued = 0;
         $skipped = 0;
         $seenTickets = [];
@@ -156,14 +168,13 @@ class OutboundMonitorService
                 }
                 $queued++;
             } catch (InvalidArgumentException) {
-                // Ticket gone, or a newer command of the same type exists.
+                // Ticket gone or suspended, or a newer command of the same type exists.
                 $skipped++;
             }
         }
 
         return ['queued' => $queued, 'skipped' => $skipped, 'capped' => $capped];
     }
-
     /**
      * Re-run every failed operation, group by group, until the per-click limit.
      * Suspended tickets and tickets with a newer command are skipped, as in retryGroup().
@@ -221,6 +232,6 @@ class OutboundMonitorService
 
         $status = (int) $matches[1];
 
-        return in_array($status, [408, 425, 429, 500, 502, 503, 504], true) ? 'transient' : 'permanent';
+        return in_array($status, FreshdeskOutboundOperation::TRANSIENT_STATUSES, true) ? 'transient' : 'permanent';
     }
 }

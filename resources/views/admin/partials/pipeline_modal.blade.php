@@ -322,6 +322,15 @@
         if (action.confirm && !window.confirm(action.confirm)) {
             return;
         }
+        // Actions that take a free-text note ask for it here; Cancel aborts.
+        let fields = action.fields ? { ...action.fields } : null;
+        if (action.prompt) {
+            const note = window.prompt(action.prompt, '');
+            if (note === null) {
+                return;
+            }
+            fields = { ...(fields || {}), note: note.trim() };
+        }
         button.disabled = true;
         button.classList.add('opacity-60');
         try {
@@ -332,7 +341,7 @@
                     'X-Requested-With': 'XMLHttpRequest',
                     'Accept': 'application/json',
                 },
-                body: action.fields ? new URLSearchParams(action.fields) : undefined,
+                body: fields ? new URLSearchParams(fields) : undefined,
             });
             const result = await response.json().catch(() => ({ ok: false, message: 'Thao tác thất bại (mã ' + response.status + ').' }));
             showPipelineMessage(result.ok === true, result.message || 'Thao tác thất bại.');

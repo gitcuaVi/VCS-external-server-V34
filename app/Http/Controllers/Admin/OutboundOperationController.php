@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\FreshdeskOutboundOperation;
 use App\Services\AdminAuditService;
+use App\Services\Queue\OutboundBulkService;
 use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
 use Illuminate\Http\JsonResponse;
@@ -17,12 +18,23 @@ class OutboundOperationController extends Controller
 {
     use RespondsToAdminActions;
 
-    /** 'retrying' is not a stored state: a 'ready' operation that already failed once. */
-    public const STATES = ['failed', 'retrying', 'ready', 'dispatched', 'processing', 'completed', 'superseded'];
+    /**
+     * 'retrying' is not a stored state: a 'ready' operation that already failed once.
+     * 'acknowledged' is a failed operation an operator marked as handled.
+     */
+    public const STATES = ['failed', 'retrying', 'ready', 'dispatched', 'processing', 'completed', 'superseded', 'acknowledged'];
+
+    public const OPERATION_TYPES = [
+        'sync_sla', 'sync_priority_due', 'change_due_date', 'change_group',
+        'add_tag', 'reopen_ticket', 'create_followup_ticket',
+    ];
+
+    public const BULK_ACTIONS = ['retry', 'ack', 'unack', 'stop'];
 
     public function __construct(
         private readonly OutboundRetryService $retry,
         private readonly OutboundMonitorService $monitor,
+        private readonly OutboundBulkService $bulk,
         private readonly AdminAuditService $audit,
     ) {}
 
@@ -31,6 +43,8 @@ class OutboundOperationController extends Controller
         $filters = $request->validate([
             'state' => ['nullable', 'in:'.implode(',', self::STATES)],
             'ticket_id' => ['nullable', 'integer', 'min:1'],
+            'type' => ['nullable', 'in:'.implode(',', self::OPERATION_TYPES)],
+            'kind' => ['nullable', 'in:permanent,transient,unknown'],
         ]);
         $state = $filters['state'] ?? 'failed';
 
@@ -38,8 +52,14 @@ class OutboundOperationController extends Controller
             ->when(
                 $state === 'retrying',
                 fn ($query) => $query->where('state', 'ready')->whereNotNull('last_error'),
-                fn ($query) => $query->where('state', $state)
+                fn ($query) => match ($state) {
+                    'failed' => $query->openFailed(),
+                    'acknowledged' => $query->where('state', 'failed')->whereNotNull('acknowledged_at'),
+                    default => $query->where('state', $state),
+                }
             )
+            ->when($filters['type'] ?? null, fn ($query, $type) => $query->where('operation_type', $type))
+            ->when($filters['kind'] ?? null, fn ($query, $kind) => $query->ofErrorKind($kind))
             ->when($filters['ticket_id'] ?? null, fn ($query, $ticketId) => $query->where('ticket_id', $ticketId))
             ->orderByDesc('updated_at')
             ->paginate(50)
@@ -49,7 +69,11 @@ class OutboundOperationController extends Controller
             'operations' => $operations,
             'state' => $state,
             'ticketId' => $filters['ticket_id'] ?? null,
+            'type' => $filters['type'] ?? null,
+            'kind' => $filters['kind'] ?? null,
+            'types' => self::OPERATION_TYPES,
             'states' => self::STATES,
+            'bulkLimit' => OutboundBulkService::MAX_SELECTION,
             'retryableCommands' => OutboundRetryService::RETRYABLE_COMMANDS,
             'retryableIds' => $this->retry->retryableCommandIds($operations->items()),
         ]);
@@ -103,7 +127,91 @@ class OutboundOperationController extends Controller
         return back()->with('success', $this->bulkMessage($result));
     }
 
-    public function stopOperation(Request $request, string $operationId): RedirectResponse|JsonResponse
+    public function acknowledge(Request $request, string $operationId): RedirectResponse|JsonResponse
+    {
+        $request->validate(['note' => ['nullable', 'string', 'max:255']]);
+        $changed = $this->bulk->acknowledge([$operationId], $request->input('note'), $this->actor($request));
+        if ($changed !== 1) {
+            return $this->actionResult($request, false, 'Chỉ đánh dấu được lệnh đang failed và chưa xử lý.');
+        }
+
+        $this->audit->record($request, 'outbound.acknowledge', 'outbound_operation', null, null, [
+            'operation_id' => $operationId,
+            'note' => $request->input('note'),
+        ]);
+
+        return $this->actionResult($request, true, 'Đã đánh dấu đã xử lý. Dòng này được ẩn khỏi danh sách failed.');
+    }
+
+    public function unacknowledge(Request $request, string $operationId): RedirectResponse|JsonResponse
+    {
+        if ($this->bulk->unacknowledge([$operationId]) !== 1) {
+            return $this->actionResult($request, false, 'Lệnh này không ở trạng thái đã xử lý.');
+        }
+
+        $this->audit->record($request, 'outbound.unacknowledge', 'outbound_operation', null, null, ['operation_id' => $operationId]);
+
+        return $this->actionResult($request, true, 'Đã đưa lệnh trở lại danh sách failed.');
+    }
+
+    public function bulkAction(Request $request): RedirectResponse
+    {
+        $input = $request->validate([
+            'action' => ['required', 'in:'.implode(',', self::BULK_ACTIONS)],
+            'ids' => ['required', 'array', 'min:1', 'max:'.OutboundBulkService::MAX_SELECTION],
+            'ids.*' => ['required', 'uuid'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+        $ids = array_values($input['ids']);
+        $actor = $this->actor($request);
+
+        [$summary, $message] = match ($input['action']) {
+            'ack' => $this->summarise(['changed' => $this->bulk->acknowledge($ids, $input['note'] ?? null, $actor)], 'Đã đánh dấu đã xử lý %d dòng.'),
+            'unack' => $this->summarise(['changed' => $this->bulk->unacknowledge($ids)], 'Đã đưa %d dòng trở lại danh sách failed.'),
+            'stop' => $this->summarise($this->bulk->stop($ids, $actor), 'Đã dừng %d lệnh đang chờ gửi.', 'stopped'),
+            default => $this->summarise($this->bulk->retry($ids), 'Đã xếp lịch chạy lại %d ticket.', 'queued'),
+        };
+
+        $this->audit->record($request, 'outbound.bulk_'.$input['action'], 'outbound_operations', null, null, $summary + ['selected' => count($ids)]);
+
+        return back()->with('success', $message);
+    }
+
+    public function hideSuperseded(Request $request): RedirectResponse
+    {
+        $changed = $this->bulk->acknowledgeSuperseded($this->actor($request));
+
+        $this->audit->record($request, 'outbound.hide_superseded', 'outbound_operations', null, null, ['changed' => $changed]);
+
+        return back()->with('success', $changed === 0
+            ? 'Không có lệnh cũ nào cần ẩn.'
+            : "Đã ẩn {$changed} lệnh cũ đã có lệnh mới hơn cùng loại.");
+    }
+
+    /**
+     * @param  array<string, int|bool>  $result
+     * @return array{0: array<string, int|bool>, 1: string}
+     */
+    private function summarise(array $result, string $template, string $countKey = 'changed'): array
+    {
+        $message = sprintf($template, $result[$countKey]);
+        if (isset($result['skipped']) && $result['skipped'] > 0) {
+            $message .= " Bỏ qua {$result['skipped']} dòng không còn phù hợp.";
+        }
+        if (! empty($result['capped'])) {
+            $message .= ' Còn lại chưa chạy do giới hạn mỗi lần.';
+        }
+
+        return [$result, $message];
+    }
+
+    private function actor(Request $request): string
+    {
+        return (string) $request->session()->get('admin_username', 'unknown');
+    }
+
+    public function stopOperation(
+Request $request, string $operationId): RedirectResponse|JsonResponse
     {
         try {
             $operation = $this->retry->stopOperation(

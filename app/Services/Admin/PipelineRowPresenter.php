@@ -230,6 +230,16 @@ class PipelineRowPresenter
             ];
         }
 
+        if ($operation->state === 'failed') {
+            $actions[] = [
+                'label' => 'Đã xử lý',
+                'icon' => 'fa-check',
+                'tone' => 'emerald',
+                'url' => route('admin.outbound.ack', $operation->operation_id),
+                'prompt' => 'Ghi chú cho dòng này (không bắt buộc):',
+            ];
+        }
+
         if ($operation->state !== 'completed') {
             $actions[] = $this->suspendAction((int) $operation->ticket_id);
         }

@@ -104,7 +104,7 @@ class PipelineController extends Controller
             'completed' => $query->where('state', 'completed')
                 ->where('completed_at', '>=', now()->subDay())
                 ->orderByDesc('completed_at'),
-            default => $query->where('state', 'failed')->orderByDesc('updated_at'),
+            default => $query->openFailed()->orderByDesc('updated_at'),
         };
 
         $operations = $query->clone()->limit(self::LIMIT)->get();

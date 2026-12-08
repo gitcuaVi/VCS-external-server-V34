@@ -120,7 +120,7 @@ class AdminPipelineModalTest extends TestCase
             ->assertJsonPath('items.0.actions.0.url', route('admin.outbound.stop', $waiting->operation_id));
         $admin->getJson('/admin/pipeline/outbound/failed')
             ->assertJsonPath('items.0.actions.0.url', route('admin.outbound.resync', self::TICKET))
-            ->assertJsonCount(2, 'items.0.actions');
+            ->assertJsonCount(3, 'items.0.actions');
         $this->assertNotSame($waiting->operation_id, $failed->operation_id);
     }
 
@@ -133,8 +133,8 @@ class AdminPipelineModalTest extends TestCase
             ->assertOk();
 
         $labels = array_column($response->json('items.0.actions'), 'label');
-        $this->assertSame(['Sync lại ticket', 'Ngừng đồng bộ ticket'], $labels);
-        $suspend = $response->json('items.0.actions.1');
+        $this->assertSame(['Sync lại ticket', 'Đã xử lý', 'Ngừng đồng bộ ticket'], $labels);
+        $suspend = $response->json('items.0.actions.2');
         $this->assertSame(route('admin.suspended.store'), $suspend['url']);
         $this->assertSame(self::TICKET, $suspend['fields']['ticket_id']);
     }
