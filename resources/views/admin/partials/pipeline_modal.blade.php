@@ -49,7 +49,6 @@
                     <div class="text-right">
                         <a id="pipeline-more" href="#" class="font-semibold text-sky-600 hover:text-sky-800">Mở trang đầy đủ &rarr;</a>
                     </div>
-                </div>            </div>
                 </div>
             </div>
 

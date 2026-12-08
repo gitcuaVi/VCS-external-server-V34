@@ -53,6 +53,34 @@ class AdminDashboardPipelineTest extends TestCase
             ->assertSee("openPipelineModal('outbound', 'failed')", false);
     }
 
+    public function test_admin_pages_render_balanced_html(): void
+    {
+        // A stray </div> in a partial silently breaks the page layout (the dashboard once spilled
+        // out of its container), so every page that includes a partial is checked.
+        $this->ticket(91001);
+        $this->event(91001, 'failed');
+        $this->operation(91001, 'failed');
+        $pages = [
+            '/admin/dashboard', '/admin/outbound-operations', '/admin/outbound-operations/error-groups',
+            '/admin/blocked-tickets', '/admin/ticket-sync-suspensions', '/admin/settings',
+        ];
+
+        foreach ($pages as $page) {
+            $html = $this->asAdmin(AdminUser::ROLE_SUPER_ADMIN)->get($page)->assertOk()->getContent();
+            $markup = preg_replace('#<script\b.*?</script>#s', '', $html);
+
+            $this->assertSame(
+                preg_match_all('#<div[\s>]#', $markup),
+                preg_match_all('#</div>#', $markup),
+                "Unbalanced <div> tags on {$page}"
+            );
+        }
+
+        $viewerHtml = $this->asAdmin(AdminUser::ROLE_VIEWER)->get('/admin/dashboard')->assertOk()->getContent();
+        $markup = preg_replace('#<script\b.*?</script>#s', '', $viewerHtml);
+        $this->assertSame(preg_match_all('#<div[\s>]#', $markup), preg_match_all('#</div>#', $markup));
+    }
+
     public function test_viewer_can_open_the_popups_but_is_told_it_is_watch_only(): void
     {
         $this->ticket(91001);
