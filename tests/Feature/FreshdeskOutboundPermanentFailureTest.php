@@ -106,6 +106,52 @@ class FreshdeskOutboundPermanentFailureTest extends TestCase
         $this->assertSame('failed', $operation->fresh()->state);
     }
 
+    public function test_retry_wait_never_exceeds_the_configured_maximum(): void
+    {
+        config(['freshdesk.outbound_retry.max_delay_seconds' => 60]);
+        $operation = $this->dispatchedOperation('sync_sla');
+        FreshdeskOutboundOperation::query()->whereKey($operation->operation_id)->update(['attempt_count' => 9]);
+        $sync = $this->mock(AppTimerSyncService::class);
+        $sync->shouldReceive('syncTicket')->once()
+            ->andThrow(new \RuntimeException('Freshdesk sync failed (status=503)'));
+
+        $this->runJob($operation, $sync);
+
+        $fresh = $operation->fresh();
+        $this->assertSame('ready', $fresh->state);
+        $this->assertTrue($fresh->available_at->lte(now()->addSeconds(61)));
+    }
+
+    public function test_retry_wait_grows_from_30_seconds_on_the_first_failure(): void
+    {
+        config(['freshdesk.outbound_retry.max_delay_seconds' => 300]);
+        $operation = $this->dispatchedOperation('sync_sla');
+        $sync = $this->mock(AppTimerSyncService::class);
+        $sync->shouldReceive('syncTicket')->once()
+            ->andThrow(new \RuntimeException('Freshdesk sync failed (status=503)'));
+
+        $this->runJob($operation, $sync);
+
+        $fresh = $operation->fresh();
+        $this->assertTrue($fresh->available_at->between(now()->addSeconds(28), now()->addSeconds(31)));
+    }
+
+    public function test_retry_window_follows_the_configured_hours(): void
+    {
+        config(['freshdesk.outbound_retry.window_hours' => 1]);
+        $operation = $this->dispatchedOperation('sync_sla');
+        FreshdeskOutboundOperation::query()
+            ->whereKey($operation->operation_id)
+            ->update(['created_at' => now()->subMinutes(90)]);
+        $sync = $this->mock(AppTimerSyncService::class);
+        $sync->shouldReceive('syncTicket')->once()
+            ->andThrow(new \RuntimeException('Freshdesk sync failed (status=503)'));
+
+        $this->runJob($operation, $sync);
+
+        $this->assertSame('failed', $operation->fresh()->state);
+    }
+
     public function test_rate_limit_deferral_is_not_treated_as_failure_even_after_24_hours(): void
     {
         $operation = $this->dispatchedOperation('sync_sla');

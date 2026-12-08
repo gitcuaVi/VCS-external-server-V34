@@ -219,4 +219,17 @@ return [
         FILTER_VALIDATE_BOOL
     ),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Outbound retry (transient errors only)
+    |--------------------------------------------------------------------------
+    | Permanent errors (400, 404, 405...) never retry. Transient ones (network,
+    | 5xx, 429) wait 30s, 60s, 120s... up to max_delay_seconds between tries
+    | and stop after window_hours. Both can be changed in the admin UI.
+    */
+    'outbound_retry' => [
+        'window_hours' => (int) env('FRESHDESK_OUTBOUND_RETRY_WINDOW_HOURS', 4),
+        'max_delay_seconds' => (int) env('FRESHDESK_OUTBOUND_RETRY_MAX_DELAY_SECONDS', 300),
+    ],
+
 ];

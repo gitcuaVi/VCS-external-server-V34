@@ -2,8 +2,10 @@
 
 namespace App\Providers;
 
+use App\Services\Settings\RuntimeSettingsService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -15,7 +17,7 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(RuntimeSettingsService::class);
     }
 
     /**
@@ -31,6 +33,21 @@ class AppServiceProvider extends ServiceProvider
         }
 
         $this->configureApiRateLimits();
+        $this->applyRuntimeSettings();
+    }
+
+    /**
+     * Admin overrides of whitelisted .env values. Queue workers never reboot, so
+     * the settings are re-read (throttled) before every job.
+     */
+    private function applyRuntimeSettings(): void
+    {
+        $settings = $this->app->make(RuntimeSettingsService::class);
+        $settings->apply();
+
+        Queue::before(static function () use ($settings): void {
+            $settings->apply();
+        });
     }
 
     /** Per-IP request limits for the machine APIs (see config freshdesk.api_rate_limits). */

@@ -28,11 +28,11 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
 
     public int $tries = 1;
 
-    /** Transient failures are retried for this long after the operation was created. */
-    private const TRANSIENT_RETRY_WINDOW_HOURS = 24;
+    /** First wait after a transient failure; doubles each attempt up to the configured maximum. */
+    private const RETRY_BASE_DELAY_SECONDS = 15;
 
-    /** Safety stop when created_at is unexpectedly missing (~24h at the 10-minute backoff cap). */
-    private const FALLBACK_MAX_ATTEMPTS = 150;
+    /** Safety stop when created_at is unexpectedly missing. */
+    private const FALLBACK_MAX_ATTEMPTS = 60;
 
     /** Internal tag that lets an unconfirmed follow-up POST be found again. */
     private const MARKER_PREFIX = 'v34op-';
@@ -702,6 +702,17 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     }
 
     /**
+     * 30s, 60s, 120s... doubling from the first attempt, capped by the
+     * configured maximum. The exponent is bounded only to avoid overflow.
+     */
+    private function transientRetryDelaySeconds(int $attemptCount): int
+    {
+        $maxDelay = max(1, (int) config('freshdesk.outbound_retry.max_delay_seconds', 300));
+
+        return min($maxDelay, self::RETRY_BASE_DELAY_SECONDS * (2 ** min(10, max(0, $attemptCount))));
+    }
+
+    /**
      * Network errors, 5xx, timeouts: retry with backoff, but only inside the
      * retry window. Rate-limit and lock deferrals never reach this branch.
      */
@@ -716,7 +727,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         $createdAt = $current?->created_at;
 
         $windowExpired = $createdAt
-            ? $createdAt->lte(now()->subHours(self::TRANSIENT_RETRY_WINDOW_HOURS))
+            ? $createdAt->lte(now()->subHours(max(1, (int) config('freshdesk.outbound_retry.window_hours', 4))))
             : $attemptCount >= self::FALLBACK_MAX_ATTEMPTS;
 
         if ($windowExpired) {
@@ -736,7 +747,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             'state' => 'ready',
             'lease_token' => null,
             'visibility_at' => null,
-            'available_at' => now()->addSeconds(min(600, 15 * (2 ** min(5, $attemptCount)))),
+            'available_at' => now()->addSeconds($this->transientRetryDelaySeconds($attemptCount)),
             'last_error' => $exception->getMessage(),
         ]);
         Log::warning('Freshdesk outbound operation deferred', [

@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\BlockedTicketController;
 use App\Http\Controllers\Admin\LogMonitorController;
 use App\Http\Controllers\Admin\OutboundOperationController;
+use App\Http\Controllers\Admin\SystemSettingsController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -57,6 +58,11 @@ Route::prefix('admin')->group(function () {
             Route::post('/users', [AdminUserController::class, 'store'])->name('admin.users.store');
             Route::put('/users/{user}', [AdminUserController::class, 'update'])->name('admin.users.update')->whereNumber('user');
             Route::delete('/users/{user}', [AdminUserController::class, 'destroy'])->name('admin.users.destroy')->whereNumber('user');
+
+            // Changes behaviour of the whole system (feature flags, retry limits): super_admin only.
+            Route::get('/settings', [SystemSettingsController::class, 'index'])->name('admin.settings.index');
+            Route::put('/settings', [SystemSettingsController::class, 'update'])->name('admin.settings.update');
+            Route::post('/settings/reset', [SystemSettingsController::class, 'reset'])->name('admin.settings.reset');
         });
     });
 });
