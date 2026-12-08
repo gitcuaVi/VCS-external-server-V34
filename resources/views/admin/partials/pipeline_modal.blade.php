@@ -33,9 +33,20 @@
                     <p class="text-[11px] text-slate-400 leading-relaxed max-w-[200px] mx-auto">Bước này hiện không có mục nào cần xử lý.</p>
                 </div>
                 <div id="pipeline-list" class="space-y-2 font-mono text-xs"></div>
-                <div id="pipeline-footer" class="hidden mt-3 pt-3 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
-                    <span id="pipeline-count"></span>
-                    <a id="pipeline-more" href="#" class="font-semibold text-sky-600 hover:text-sky-800">Mở trang đầy đủ &rarr;</a>
+                <div id="pipeline-footer" class="hidden mt-3 pt-3 border-t border-slate-200 space-y-2 text-[11px] text-slate-500">
+                    <div id="pipeline-pager" class="flex items-center justify-between">
+                        <button type="button" id="pipeline-prev" onclick="goToPipelinePage(-1)" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                            <i class="fa-solid fa-chevron-left mr-1"></i> Trước
+                        </button>
+                        <span id="pipeline-page" class="font-mono font-bold text-slate-700"></span>
+                        <button type="button" id="pipeline-next" onclick="goToPipelinePage(1)" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed">
+                            Sau <i class="fa-solid fa-chevron-right ml-1"></i>
+                        </button>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span id="pipeline-count"></span>
+                        <a id="pipeline-more" href="#" class="font-semibold text-sky-600 hover:text-sky-800">Mở trang đầy đủ &rarr;</a>
+                    </div>
                 </div>
             </div>
 
@@ -114,8 +125,8 @@
         emerald: 'bg-emerald-600 hover:bg-emerald-700',
         slate: 'bg-slate-600 hover:bg-slate-700',
     };
-    const pipelineState = { step: null, tab: null, items: [], changed: false };
-    const pipelineRowsUrl = (step, tab) => @json(url('/admin/pipeline')) + '/' + step + '/' + tab;
+    const pipelineState = { step: null, tab: null, items: [], changed: false, page: 1, lastPage: 1 };
+    const pipelineRowsUrl = (step, tab, page) => @json(url('/admin/pipeline')) + '/' + step + '/' + tab + '?page=' + page;
 
     function openPipelineModal(step, tab) {
         const config = PIPELINE[step];
@@ -161,6 +172,7 @@
 
     function switchPipelineTab(tab) {
         pipelineState.tab = tab;
+        pipelineState.page = 1;
         PIPELINE[pipelineState.step].tabs.forEach(item => {
             const button = document.getElementById('pipeline-tab-' + item.id);
             button.className = item.id === tab
@@ -194,7 +206,7 @@
             resetPipelineDetail();
         }
 
-        fetch(pipelineRowsUrl(pipelineState.step, pipelineState.tab), {
+        fetch(pipelineRowsUrl(pipelineState.step, pipelineState.tab, pipelineState.page), {
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
         })
             .then(res => {
@@ -213,6 +225,15 @@
                 pipelineState.items = data.items;
                 renderPipelineTabActions(data.tab_actions || []);
 
+                // The last row of a page was handled: step back to the page before it.
+                if (data.items.length === 0 && pipelineState.page > 1) {
+                    pipelineState.page = Math.max(1, data.last_page);
+                    loadPipelineRows(false);
+                    return;
+                }
+                pipelineState.page = data.page;
+                pipelineState.lastPage = data.last_page;
+
                 if (data.items.length === 0) {
                     empty.classList.remove('hidden');
                     resetPipelineDetail();
@@ -221,6 +242,10 @@
 
                 data.items.forEach(item => list.appendChild(buildPipelineCard(item)));
                 document.getElementById('pipeline-count').textContent = `Hiện ${data.shown} / ${data.total} mục`;
+                document.getElementById('pipeline-page').textContent = `Trang ${data.page} / ${data.last_page}`;
+                document.getElementById('pipeline-prev').disabled = data.page <= 1;
+                document.getElementById('pipeline-next').disabled = data.page >= data.last_page;
+                document.getElementById('pipeline-pager').classList.toggle('hidden', data.last_page <= 1);
                 const more = document.getElementById('pipeline-more');
                 more.classList.toggle('hidden', !data.more_url);
                 more.href = data.more_url || '#';
@@ -247,6 +272,15 @@
                 `;
                 empty.classList.remove('hidden');
             });
+    }
+
+    function goToPipelinePage(step) {
+        const target = pipelineState.page + step;
+        if (target < 1 || target > pipelineState.lastPage) {
+            return;
+        }
+        pipelineState.page = target;
+        loadPipelineRows(false);
     }
 
     function buildPipelineButton(action) {

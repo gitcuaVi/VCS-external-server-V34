@@ -77,6 +77,21 @@ class AdminOutboundMonitorTest extends TestCase
         $this->assertSame(1, $groups[1]['ticket_count']);
     }
 
+    public function test_the_error_group_page_is_paged_twenty_groups_at_a_time(): void
+    {
+        foreach (range(1, 25) as $i) {
+            $this->operation(90100 + $i, 'sync_sla', 'failed', ['last_error' => "Distinct error number {$i} (status=400)"]);
+        }
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->get('/admin/outbound-operations/error-groups')
+            ->assertOk()
+            ->assertSee('page=2');
+        $this->assertSame(25, app(OutboundMonitorService::class)->errorGroups()->count());
+        $this->assertCount(5, $admin->get('/admin/outbound-operations/error-groups?page=2')->viewData('groups')->items());
+        $this->assertCount(20, $admin->get('/admin/outbound-operations/error-groups')->viewData('groups')->items());
+    }
+
     public function test_error_kind_follows_the_status_the_job_retries_on(): void
     {
         $this->assertSame('transient', OutboundMonitorService::kind('failed (status=503)'));

@@ -11,6 +11,7 @@ use App\Services\Admin\PipelineRowPresenter;
 use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
 use App\Services\Queue\TicketUnblockService;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -38,17 +39,21 @@ class PipelineController extends Controller
         $admin = $request->attributes->get('admin_user');
         $canAct = $admin instanceof AdminUser && $admin->hasAnyRole(self::ACTION_ROLES);
 
-        [$items, $total, $moreUrl] = $step === 'logic'
+        // Every list pages with ?page=N (the paginators read it from this request).
+        [$items, $page, $moreUrl] = $step === 'logic'
             ? $this->logicRows($tab, $canAct)
             : $this->outboundRows($tab, $canAct);
 
         return response()->json([
             'items' => $items,
             'shown' => count($items),
-            'total' => $total,
+            'total' => $page->total(),
+            'page' => $page->currentPage(),
+            'last_page' => $page->lastPage(),
+            'per_page' => $page->perPage(),
             'more_url' => $canAct ? $moreUrl : null,
             'can_act' => $canAct,
-            'tab_actions' => $canAct && $step === 'outbound' && $tab === 'failed' && $total > 0 ? [[
+            'tab_actions' => $canAct && $step === 'outbound' && $tab === 'failed' && $page->total() > 0 ? [[
                 'label' => 'Chạy lại tất cả',
                 'icon' => 'fa-play',
                 'tone' => 'amber',
@@ -59,7 +64,7 @@ class PipelineController extends Controller
         ]);
     }
 
-    /** @return array{0: list<array<string, mixed>>, 1: int, 2: string} */
+    /** @return array{0: list<array<string, mixed>>, 1: LengthAwarePaginator, 2: string} */
     private function logicRows(string $tab, bool $canAct): array
     {
         if ($tab === 'blocked') {
@@ -67,31 +72,30 @@ class PipelineController extends Controller
 
             return [
                 array_map(fn (object $row): array => $this->presenter->blockedTicket($row, $canAct), $blocked->items()),
-                $blocked->total(),
+                $blocked,
                 route('admin.blocked.index'),
             ];
         }
 
-        $query = TicketEvent::query()->where('status', $tab);
+        $events = TicketEvent::query()->where('status', $tab)->orderBy('received_at')->paginate(self::LIMIT);
 
         return [
-            $query->clone()->orderBy('received_at')->limit(self::LIMIT)->get()
-                ->map(fn (TicketEvent $event): array => $this->presenter->event($event))->all(),
-            $query->count(),
+            collect($events->items())->map(fn (TicketEvent $event): array => $this->presenter->event($event))->all(),
+            $events,
             route('admin.blocked.index'),
         ];
     }
 
-    /** @return array{0: list<array<string, mixed>>, 1: int, 2: string} */
+    /** @return array{0: list<array<string, mixed>>, 1: LengthAwarePaginator, 2: string} */
     private function outboundRows(string $tab, bool $canAct): array
     {
         if ($tab === 'suspended') {
-            $query = TicketSyncSuspension::query()->orderByDesc('suspended_at');
+            $suspensions = TicketSyncSuspension::query()->orderByDesc('suspended_at')->paginate(self::LIMIT);
 
             return [
-                $query->clone()->limit(self::LIMIT)->get()
+                collect($suspensions->items())
                     ->map(fn (TicketSyncSuspension $row): array => $this->presenter->suspension($row, $canAct))->all(),
-                $query->count(),
+                $suspensions,
                 route('admin.suspended.index'),
             ];
         }
@@ -107,7 +111,8 @@ class PipelineController extends Controller
             default => $query->openFailed()->orderByDesc('updated_at'),
         };
 
-        $operations = $query->clone()->limit(self::LIMIT)->get();
+        $page = $query->paginate(self::LIMIT);
+        $operations = collect($page->items());
         $retryableIds = $canAct ? $this->retry->retryableCommandIds($operations) : [];
         $suspendedTickets = TicketSyncSuspension::query()
             ->whereIn('ticket_id', $operations->pluck('ticket_id')->unique()->all())
@@ -118,7 +123,7 @@ class PipelineController extends Controller
 
         return [
             $operations->map(fn (FreshdeskOutboundOperation $operation): array => $this->presenter->operation($operation, $retryableIds, $suspendedTickets, $canAct))->all(),
-            $query->clone()->reorder()->count(),
+            $page,
             route('admin.outbound.index', ['state' => $state]),
         ];
     }

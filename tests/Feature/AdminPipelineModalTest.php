@@ -70,6 +70,53 @@ class AdminPipelineModalTest extends TestCase
         $admin->get('/admin/pipeline/outbound/archived')->assertNotFound();
     }
 
+    public function test_popup_lists_are_paged_fifty_at_a_time(): void
+    {
+        foreach (range(1, 55) as $i) {
+            $this->event('pending', ['event_timestamp' => now()->addSeconds($i)]);
+        }
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $first = $admin->getJson('/admin/pipeline/logic/pending')->assertOk();
+        $this->assertSame(50, $first->json('shown'));
+        $this->assertSame(55, $first->json('total'));
+        $this->assertSame(1, $first->json('page'));
+        $this->assertSame(2, $first->json('last_page'));
+
+        $second = $admin->getJson('/admin/pipeline/logic/pending?page=2')->assertOk();
+        $this->assertSame(5, $second->json('shown'));
+        $this->assertSame(2, $second->json('page'));
+        $this->assertNotSame($first->json('items.0.key'), $second->json('items.0.key'));
+    }
+
+    public function test_outbound_and_blocked_tabs_page_too(): void
+    {
+        foreach (range(1, 52) as $i) {
+            $this->operation('sync_sla', 'failed', ['last_error' => 'status=400']);
+        }
+        foreach (range(95001, 95052) as $ticketId) {
+            Ticket::create(['ticket_id' => $ticketId, 'status' => 'Open', 'priority' => 'High', 'fd_created_at' => '2026-11-20T08:00:00Z']);
+            $this->event('failed', ['ticket_id' => $ticketId]);
+        }
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
+
+        $admin->getJson('/admin/pipeline/outbound/failed')->assertJsonPath('shown', 50)->assertJsonPath('total', 52)->assertJsonPath('last_page', 2);
+        $admin->getJson('/admin/pipeline/outbound/failed?page=2')->assertJsonPath('shown', 2)->assertJsonPath('page', 2);
+        $admin->getJson('/admin/pipeline/logic/blocked')->assertJsonPath('shown', 50)->assertJsonPath('total', 52);
+        $admin->getJson('/admin/pipeline/logic/blocked?page=2')->assertJsonPath('shown', 2)->assertJsonPath('page', 2);
+    }
+
+    public function test_a_page_past_the_end_is_empty_and_reports_the_real_last_page(): void
+    {
+        $this->event('pending');
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->getJson('/admin/pipeline/logic/pending?page=9')
+            ->assertOk()
+            ->assertJsonPath('shown', 0)
+            ->assertJsonPath('last_page', 1);
+    }
+
     public function test_completed_tab_lists_only_the_last_24_hours(): void
     {
         $this->operation('sync_sla', 'completed', ['completed_at' => now()->subHours(2), 'remote_id' => 'recent-op']);

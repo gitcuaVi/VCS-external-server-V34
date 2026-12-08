@@ -8,6 +8,7 @@ use App\Services\AdminAuditService;
 use App\Services\Queue\OutboundBulkService;
 use App\Services\Queue\OutboundMonitorService;
 use App\Services\Queue\OutboundRetryService;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -30,6 +31,8 @@ class OutboundOperationController extends Controller
     ];
 
     public const BULK_ACTIONS = ['retry', 'ack', 'unack', 'stop'];
+
+    private const GROUPS_PER_PAGE = 20;
 
     public function __construct(
         private readonly OutboundRetryService $retry,
@@ -79,10 +82,19 @@ class OutboundOperationController extends Controller
         ]);
     }
 
-    public function errorGroups(): View
+    public function errorGroups(Request $request): View
     {
+        $groups = $this->monitor->errorGroups();
+        $page = max(1, (int) $request->query('page', 1));
+
         return view('admin.outbound_error_groups', [
-            'groups' => $this->monitor->errorGroups(),
+            'groups' => new LengthAwarePaginator(
+                $groups->forPage($page, self::GROUPS_PER_PAGE)->values(),
+                $groups->count(),
+                self::GROUPS_PER_PAGE,
+                $page,
+                ['path' => $request->url(), 'query' => $request->query()]
+            ),
             'scanLimit' => OutboundMonitorService::GROUP_SCAN_LIMIT,
             'bulkLimit' => OutboundMonitorService::BULK_RETRY_LIMIT,
         ]);

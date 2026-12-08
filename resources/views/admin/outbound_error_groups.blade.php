@@ -66,5 +66,7 @@
             </tbody>
         </table>
     </div>
+
+    <div>{{ $groups->links() }}</div>
 </div>
 @endsection
