@@ -6,6 +6,7 @@ use App\Jobs\ExecuteFreshdeskOutboundOperationJob;
 use App\Models\FreshdeskOutboundOperation;
 use App\Models\TicketLogicOutbox;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class FreshdeskOutboundDispatcher
@@ -33,6 +34,28 @@ class FreshdeskOutboundDispatcher
 
                 $expired = $operation->visibility_at && $operation->visibility_at->lte(now());
                 if ($operation->state !== 'ready' && ! $expired) {
+                    return null;
+                }
+
+                // Every way back into the queue (rate limit, busy ticket, replay gate,
+                // Redis failure, expired lease) passes here, so one age limit bounds
+                // them all: after the retry window the operation stops as failed.
+                if ($this->retryWindowExpired($operation)) {
+                    $operation->forceFill([
+                        'state' => 'failed',
+                        'completed_at' => now(),
+                        'lease_token' => null,
+                        'visibility_at' => null,
+                        'last_error' => 'Quá thời gian chờ gửi tối đa ('.$this->windowHours().' giờ) mà chưa gửi được. Hệ thống dừng lệnh này.'
+                            .($operation->last_error ? ' Lý do gần nhất: '.$operation->last_error : ''),
+                    ])->save();
+                    Log::warning('Freshdesk outbound operation stopped after the retry window', [
+                        'operation_id' => $operation->operation_id,
+                        'ticket_id' => $operation->ticket_id,
+                        'operation_type' => $operation->operation_type,
+                        'attempt_count' => $operation->attempt_count,
+                    ]);
+
                     return null;
                 }
 
@@ -95,5 +118,16 @@ class FreshdeskOutboundDispatcher
         }
 
         return new DispatchResult($dispatched, $failures);
+    }
+
+    private function retryWindowExpired(FreshdeskOutboundOperation $operation): bool
+    {
+        return $operation->created_at !== null
+            && $operation->created_at->lte(now()->subHours($this->windowHours()));
+    }
+
+    private function windowHours(): int
+    {
+        return max(1, (int) config('freshdesk.outbound_retry.window_hours', 4));
     }
 }
