@@ -23,9 +23,10 @@ class OutboundOperationController extends Controller
 
     /**
      * 'retrying' is not a stored state: a 'ready' operation that already failed once.
+     * 'processing' here covers both 'dispatched' and 'processing' (in flight).
      * 'acknowledged' is a failed operation an operator marked as handled.
      */
-    public const STATES = ['failed', 'retrying', 'ready', 'dispatched', 'processing', 'completed', 'superseded', 'acknowledged'];
+    public const STATES = ['failed', 'retrying', 'ready', 'processing', 'completed', 'superseded', 'acknowledged'];
 
     public const BULK_ACTIONS = ['retry', 'ack', 'unack', 'stop'];
 
@@ -53,6 +54,7 @@ class OutboundOperationController extends Controller
                 fn ($query) => match ($state) {
                     'failed' => $query->openFailed(),
                     'acknowledged' => $query->where('state', 'failed')->whereNotNull('acknowledged_at'),
+                    'processing' => $query->whereIn('state', ['dispatched', 'processing']),
                     default => $query->where('state', $state),
                 }
             )
@@ -182,17 +184,6 @@ class OutboundOperationController extends Controller
         $this->audit->record($request, 'outbound.bulk_'.$input['action'], 'outbound_operations', null, null, $summary + ['selected' => count($ids)]);
 
         return back()->with('success', $message);
-    }
-
-    public function hideSuperseded(Request $request): RedirectResponse
-    {
-        $changed = $this->bulk->acknowledgeSuperseded($this->actor($request));
-
-        $this->audit->record($request, 'outbound.hide_superseded', 'outbound_operations', null, null, ['changed' => $changed]);
-
-        return back()->with('success', $changed === 0
-            ? 'Không có lệnh cũ nào cần ẩn.'
-            : "Đã ẩn {$changed} lệnh cũ đã có lệnh mới hơn cùng loại.");
     }
 
     /**

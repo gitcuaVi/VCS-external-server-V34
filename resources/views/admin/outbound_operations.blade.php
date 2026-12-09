@@ -75,16 +75,6 @@
                     </button>
                 @endif
             </div>
-
-            @if($state === 'failed')
-                <form method="POST" action="{{ route('admin.outbound.hide_old') }}" class="ml-auto"
-                    onsubmit="return confirm('Ẩn mọi lệnh đổi Due Date / Group đã có lệnh cùng loại mới hơn? Dữ liệu vẫn được giữ, xem lại ở trạng thái đã xử lý.')">
-                    @csrf
-                    <button type="submit" class="bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 transition-colors shadow-xs">
-                        <i class="fa-solid fa-eye-slash mr-1"></i> Ẩn lệnh cũ đã có lệnh mới hơn
-                    </button>
-                </form>
-            @endif
         </div>
     @endif
 

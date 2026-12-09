@@ -83,7 +83,6 @@ class AdminOutboundBulkTest extends TestCase
 
         $viewer->postJson('/admin/outbound-operations/'.$op->operation_id.'/acknowledge')->assertForbidden();
         $viewer->post('/admin/outbound-operations/bulk', ['action' => 'ack', 'ids' => [$op->operation_id]])->assertForbidden();
-        $viewer->post('/admin/outbound-operations/hide-superseded')->assertForbidden();
 
         $this->assertNull($op->fresh()->acknowledged_at);
     }
@@ -167,21 +166,16 @@ class AdminOutboundBulkTest extends TestCase
         $admin->post('/admin/outbound-operations/bulk', ['action' => 'ack', 'ids' => $tooMany])->assertSessionHasErrors('ids');
     }
 
-    public function test_hide_superseded_marks_old_due_date_commands_but_keeps_the_newest(): void
+    public function test_the_in_flight_filter_covers_dispatched_and_processing(): void
     {
-        $old = $this->operation('change_due_date', 'failed', ['last_error' => 'status=400']);
-        FreshdeskOutboundOperation::query()->whereKey($old->operation_id)->update(['created_at' => now()->subHour()]);
-        $newest = $this->operation('change_due_date', 'failed', ['last_error' => 'status=400']);
-        $sync = $this->operation('sync_sla', 'failed', ['last_error' => 'status=400']);
+        $this->operation('sync_sla', 'dispatched', ['ticket_id' => 94020]);
+        $this->operation('sync_sla', 'processing', ['ticket_id' => 94021]);
+        $this->operation('sync_sla', 'ready', ['ticket_id' => 94022]);
+        $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
 
-        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
-            ->post('/admin/outbound-operations/hide-superseded')
-            ->assertSessionHas('success');
-
-        $this->assertNotNull($old->fresh()->acknowledged_at);
-        $this->assertStringContainsString('mới hơn', (string) $old->fresh()->acknowledged_note);
-        $this->assertNull($newest->fresh()->acknowledged_at);
-        $this->assertNull($sync->fresh()->acknowledged_at);
+        $admin->get('/admin/outbound-operations?state=processing')
+            ->assertSee('94020')->assertSee('94021')->assertDontSee('94022');
+        $admin->get('/admin/outbound-operations?state=dispatched')->assertSessionHasErrors('state');
     }
 
     public function test_the_filter_bar_only_has_status_and_ticket(): void
@@ -223,7 +217,7 @@ class AdminOutboundBulkTest extends TestCase
         $this->operation('sync_sla', 'completed', ['completed_at' => now()]);
         $admin = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER);
 
-        $admin->get('/admin/outbound-operations?state=failed')->assertSee('id="select-all"', false)->assertSee('Ẩn lệnh cũ');
+        $admin->get('/admin/outbound-operations?state=failed')->assertSee('id="select-all"', false);
         $admin->get('/admin/outbound-operations?state=completed')->assertDontSee('id="select-all"', false)->assertDontSee('id="bulk-form"', false);
     }
 

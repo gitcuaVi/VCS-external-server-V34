@@ -94,33 +94,6 @@ class OutboundBulkService
         return ['stopped' => $stopped, 'skipped' => $skipped];
     }
 
-    /**
-     * Mark as handled every failed Due Date / Group command that has a newer
-     * command of the same type: re-running it is refused, so it only adds noise.
-     */
-    public function acknowledgeSuperseded(string $actor): int
-    {
-        $failed = FreshdeskOutboundOperation::query()
-            ->openFailed()
-            ->whereIn('operation_type', OutboundRetryService::RETRYABLE_COMMANDS)
-            ->orderByDesc('updated_at')
-            ->limit(OutboundMonitorService::GROUP_SCAN_LIMIT)
-            ->get(['operation_id', 'ticket_id', 'operation_type', 'created_at', 'state']);
-
-        $latest = $this->retry->retryableCommandIds($failed);
-        $stale = $failed
-            ->reject(fn (FreshdeskOutboundOperation $operation): bool => isset($latest[$operation->operation_id]))
-            ->pluck('operation_id')
-            ->all();
-
-        $changed = 0;
-        foreach (array_chunk($stale, self::MAX_SELECTION) as $chunk) {
-            $changed += $this->acknowledge($chunk, 'Tự động: đã có lệnh cùng loại mới hơn', $actor);
-        }
-
-        return $changed;
-    }
-
     /** @param list<string> $ids */
     private function clean(array $ids): array
     {

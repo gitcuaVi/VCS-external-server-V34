@@ -59,7 +59,6 @@ Route::prefix('admin')->group(function () {
             Route::post('/outbound-operations/tickets/{ticketId}/resync', [OutboundOperationController::class, 'resyncTicket'])->name('admin.outbound.resync')->whereNumber('ticketId');
             Route::post('/outbound-operations/{operationId}/retry', [OutboundOperationController::class, 'retryOperation'])->name('admin.outbound.retry')->whereUuid('operationId');
             Route::post('/outbound-operations/bulk', [OutboundOperationController::class, 'bulkAction'])->name('admin.outbound.bulk');
-            Route::post('/outbound-operations/hide-superseded', [OutboundOperationController::class, 'hideSuperseded'])->name('admin.outbound.hide_old');
             Route::post('/outbound-operations/{operationId}/acknowledge', [OutboundOperationController::class, 'acknowledge'])->name('admin.outbound.ack')->whereUuid('operationId');
             Route::post('/outbound-operations/{operationId}/unacknowledge', [OutboundOperationController::class, 'unacknowledge'])->name('admin.outbound.unack')->whereUuid('operationId');
             Route::post('/outbound-operations/{operationId}/stop', [OutboundOperationController::class, 'stopOperation'])->name('admin.outbound.stop')->whereUuid('operationId');
