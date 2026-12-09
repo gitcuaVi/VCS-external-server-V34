@@ -51,7 +51,7 @@
                         <td class="px-4 py-3 text-slate-600 max-w-md break-words" title="{{ $ticket->last_error }}">{{ \Illuminate\Support\Str::limit((string) $ticket->last_error, 300) }}</td>
                         <td class="px-4 py-3 whitespace-nowrap">
                             @if($ticket->replay_locked)
-                                <span class="inline-flex items-center rounded-full bg-violet-50 border border-violet-200 text-violet-700 font-semibold px-2.5 py-0.5">Tái xử lý (replay)</span>
+                                <span class="inline-flex items-center rounded-full bg-violet-50 border border-violet-200 text-violet-700 font-semibold px-2.5 py-0.5">Tái xử lý</span>
                             @else
                                 <span class="text-slate-600">{{ $ticket->outbox_state ? \App\Support\AdminLabels::queueState($ticket->outbox_state) : '—' }}</span>
                             @endif

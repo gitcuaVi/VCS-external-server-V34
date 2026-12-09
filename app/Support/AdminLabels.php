@@ -20,14 +20,14 @@ final class AdminLabels
     ];
 
     public const OPERATION_STATES = [
-        'failed' => 'Thất bại (chưa xử lý)',
+        'failed' => 'Thất bại chưa xử lý',
         'retrying' => 'Đang chờ thử lại',
         'ready' => 'Chờ gửi',
-        'dispatched' => 'Đã giao xử lý',
+        'dispatched' => 'Đã vào hàng đợi',
         'processing' => 'Đang xử lý',
         'completed' => 'Hoàn tất',
-        'superseded' => 'Đã thay thế',
-        'acknowledged' => 'Đã xử lý (ẩn)',
+        'superseded' => 'Đã bỏ qua, không gửi',
+        'acknowledged' => 'Đã xử lý và ẩn',
     ];
 
     public const EVENT_TYPES = [
@@ -52,10 +52,10 @@ final class AdminLabels
     public const QUEUE_STATES = [
         'ready' => 'Sẵn sàng',
         'blocked' => 'Bị chặn',
-        'dispatched' => 'Đã giao xử lý',
+        'dispatched' => 'Đã vào hàng đợi',
         'processing' => 'Đang xử lý',
         'completed' => 'Hoàn tất',
-        'replay' => 'Tái xử lý (replay)',
+        'replay' => 'Tái xử lý',
     ];
 
     /** Short names for badges. */
@@ -90,18 +90,4 @@ final class AdminLabels
         return self::QUEUE_STATES[(string) $code] ?? (string) $code;
     }
 
-    /** "Đồng bộ SLA (sync_sla)": the name for people, the code for whoever traces it in logs. */
-    public static function operationWithCode(?string $code): string
-    {
-        $label = self::operation($code);
-
-        return $label === (string) $code ? $label : "{$label} ({$code})";
-    }
-
-    public static function eventWithCode(?string $code): string
-    {
-        $label = self::event($code);
-
-        return $label === (string) $code ? $label : "{$label} ({$code})";
-    }
 }

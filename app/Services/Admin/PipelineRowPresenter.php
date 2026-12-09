@@ -24,7 +24,7 @@ class PipelineRowPresenter
     {
         $detail = [
             'Ticket' => $event->ticket_id,
-            'Loại sự kiện' => AdminLabels::eventWithCode($event->event_type),
+            'Loại sự kiện' => AdminLabels::event($event->event_type),
             'Trạng thái' => AdminLabels::eventState($event->status),
             'Lần thử' => $event->attempt_count,
             'Nhận lúc' => $this->time($event->received_at),
@@ -51,7 +51,7 @@ class PipelineRowPresenter
         $detail = [
             'Ticket' => $row->ticket_id,
             'Sự kiện lỗi' => $row->failed_count,
-            'Sự kiện lỗi đầu tiên' => AdminLabels::eventWithCode($row->first_event_type),
+            'Sự kiện lỗi đầu tiên' => AdminLabels::event($row->first_event_type),
             'Hàng đợi' => $row->replay_locked ? AdminLabels::queueState('replay') : ($row->outbox_state ? AdminLabels::queueState($row->outbox_state) : '—'),
             'Bị chặn từ' => $this->time($row->first_event_at),
         ];
@@ -90,7 +90,7 @@ class PipelineRowPresenter
         $retrying = $operation->state === 'ready' && $operation->last_error !== null;
         $detail = [
             'Ticket' => $operation->ticket_id,
-            'Loại lệnh' => AdminLabels::operationWithCode($operation->operation_type),
+            'Loại lệnh' => AdminLabels::operation($operation->operation_type),
             'Trạng thái' => $this->operationState($operation, $retrying)['label'],
             'Lần thử' => $operation->attempt_count,
             'Thử tiếp lúc' => $retrying ? $this->time($operation->available_at) : null,
@@ -255,7 +255,7 @@ class PipelineRowPresenter
         return match (true) {
             $operation->state === 'failed' => ['label' => 'Thất bại', 'tone' => 'rose'],
             $operation->state === 'completed' => ['label' => 'Hoàn tất', 'tone' => 'emerald'],
-            $retrying => ['label' => 'Đang thử lại', 'tone' => 'amber'],
+            $retrying => ['label' => 'Đang chờ thử lại', 'tone' => 'amber'],
             $operation->state === 'ready' => ['label' => 'Chờ gửi', 'tone' => 'slate'],
             default => ['label' => 'Đang xử lý', 'tone' => 'sky'],
         };

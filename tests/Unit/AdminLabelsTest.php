@@ -45,11 +45,16 @@ class AdminLabelsTest extends TestCase
         $this->assertSame('', AdminLabels::operation(null));
     }
 
-    public function test_the_name_and_the_code_can_be_shown_together_for_tracing(): void
+    public function test_no_visible_name_has_brackets(): void
     {
-        $this->assertSame('Đồng bộ SLA (sync_sla)', AdminLabels::operationWithCode('sync_sla'));
-        $this->assertSame('Đổi trạng thái (status_changed)', AdminLabels::eventWithCode('status_changed'));
-        $this->assertSame('lạ', AdminLabels::operationWithCode('lạ'));
+        $names = array_merge(
+            AdminLabels::OPERATION_TYPES, AdminLabels::OPERATION_STATES, AdminLabels::EVENT_TYPES,
+            AdminLabels::EVENT_STATES, AdminLabels::QUEUE_STATES, AdminLabels::ERROR_KINDS
+        );
+
+        foreach ($names as $code => $name) {
+            $this->assertStringNotContainsString('(', $name, "{$code}: {$name}");
+        }
     }
 
     public function test_the_visible_wording_has_no_english_jargon_left(): void
