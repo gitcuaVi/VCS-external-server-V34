@@ -8,11 +8,18 @@ use App\Models\TicketTtrMetric;
 use App\Services\Queue\FreshdeskOutboundService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class OverdueSyncScanner
 {
+    /** A ticket that keeps failing is logged at most once per this many minutes. */
+    private const FAILURE_LOG_INTERVAL_MINUTES = 10;
+
+    /** Tickets skipped in the scan in progress because processing them threw. */
+    private int $failures = 0;
+
     public function __construct(
         private readonly FreshdeskOutboundService $outboundService,
         private readonly SlaComplianceService $complianceService
@@ -21,22 +28,25 @@ class OverdueSyncScanner
     /**
      * Enqueue at most $limit syncs for each SLA metric type.
      *
-     * @return array{ttr: int, rt: int}
+     * @return array{ttr: int, rt: int, failed: int} failed = tickets skipped because they threw
      */
     public function scan(int $limit = 500, ?Carbon $at = null): array
     {
         $at ??= now();
         $limit = max(1, $limit);
+        $this->failures = 0;
 
         $result = [
             'ttr' => $this->scanTtr($at, $limit),
             'rt' => $this->scanFirstResponse($at, $limit),
         ];
+        $result['failed'] = $this->failures;
 
         Log::info('SLA overdue scan completed', [
             'scanned_at' => $at->toIso8601String(),
             'ttr_dispatched' => $result['ttr'],
             'rt_dispatched' => $result['rt'],
+            'failed' => $result['failed'],
             'limit_per_metric' => $limit,
         ]);
 
@@ -72,25 +82,31 @@ class OverdueSyncScanner
 
         $dispatched = 0;
         foreach ($metrics as $candidate) {
-            $didDispatch = DB::transaction(function () use ($candidate, $at, $runStatuses, $activeDueDrivenStatuses): bool {
-                $metric = TicketTtrMetric::query()->lockForUpdate()->find($candidate->ticket_id);
-                $ticket = Ticket::query()->lockForUpdate()->find($candidate->ticket_id);
-                if (! $ticket || ! $metric || ! $metric->latest_due_date_ttr) {
-                    return false;
-                }
+            try {
+                $didDispatch = DB::transaction(function () use ($candidate, $at, $runStatuses, $activeDueDrivenStatuses): bool {
+                    $metric = TicketTtrMetric::query()->lockForUpdate()->find($candidate->ticket_id);
+                    $ticket = Ticket::query()->lockForUpdate()->find($candidate->ticket_id);
+                    if (! $ticket || ! $metric || ! $metric->latest_due_date_ttr) {
+                        return false;
+                    }
 
-                $validStatuses = $metric->processing_mode === 'due-driven'
-                    ? $activeDueDrivenStatuses
-                    : $runStatuses;
-                $dueAt = Carbon::parse($metric->latest_due_date_ttr);
-                if (! $dueAt->lessThan($at) || ! in_array($ticket->status, $validStatuses, true)) {
-                    return false;
-                }
+                    $validStatuses = $metric->processing_mode === 'due-driven'
+                        ? $activeDueDrivenStatuses
+                        : $runStatuses;
+                    $dueAt = Carbon::parse($metric->latest_due_date_ttr);
+                    if (! $dueAt->lessThan($at) || ! in_array($ticket->status, $validStatuses, true)) {
+                        return false;
+                    }
 
-                $this->complianceService->recordScannerViolation($ticket, 'ttr', $dueAt);
+                    $this->complianceService->recordScannerViolation($ticket, 'ttr', $dueAt);
 
-                return $this->enqueueSync($metric->ticket_id, 'ttr', $dueAt);
-            });
+                    return $this->enqueueSync($metric->ticket_id, 'ttr', $dueAt);
+                });
+            } catch (\Throwable $exception) {
+                $this->skipFailedTicket((int) $candidate->ticket_id, 'ttr', $exception);
+
+                continue;
+            }
 
             $dispatched += $didDispatch ? 1 : 0;
         }
@@ -120,32 +136,63 @@ class OverdueSyncScanner
 
         $dispatched = 0;
         foreach ($metrics as $candidate) {
-            $didDispatch = DB::transaction(function () use ($candidate, $at): bool {
-                $metric = TicketFirstResponseMetric::query()->lockForUpdate()->find($candidate->ticket_id);
-                $ticket = Ticket::query()->lockForUpdate()->find($candidate->ticket_id);
-                if (! $metric || ! $ticket || ! $metric->latest_due_date_rt) {
-                    return false;
-                }
+            try {
+                $didDispatch = DB::transaction(function () use ($candidate, $at): bool {
+                    $metric = TicketFirstResponseMetric::query()->lockForUpdate()->find($candidate->ticket_id);
+                    $ticket = Ticket::query()->lockForUpdate()->find($candidate->ticket_id);
+                    if (! $metric || ! $ticket || ! $metric->latest_due_date_rt) {
+                        return false;
+                    }
 
-                $dueAt = Carbon::parse($metric->latest_due_date_rt);
-                if (
-                    ! $dueAt->lessThan($at)
-                    || $metric->status !== 'running'
-                    || $metric->hasFirstResponse()
-                    || ! $ticket->isRunning()
-                ) {
-                    return false;
-                }
+                    $dueAt = Carbon::parse($metric->latest_due_date_rt);
+                    if (
+                        ! $dueAt->lessThan($at)
+                        || $metric->status !== 'running'
+                        || $metric->hasFirstResponse()
+                        || ! $ticket->isRunning()
+                    ) {
+                        return false;
+                    }
 
-                $this->complianceService->recordScannerViolation($ticket, 'rt', $dueAt);
+                    $this->complianceService->recordScannerViolation($ticket, 'rt', $dueAt);
 
-                return $this->enqueueSync($metric->ticket_id, 'rt', $dueAt);
-            });
+                    return $this->enqueueSync($metric->ticket_id, 'rt', $dueAt);
+                });
+            } catch (\Throwable $exception) {
+                $this->skipFailedTicket((int) $candidate->ticket_id, 'rt', $exception);
+
+                continue;
+            }
 
             $dispatched += $didDispatch ? 1 : 0;
         }
 
         return $dispatched;
+    }
+
+    /**
+     * The ticket's transaction is already rolled back, so it stays a candidate and is
+     * tried again next scan. Skipping it keeps one bad ticket from blocking every other.
+     */
+    private function skipFailedTicket(int $ticketId, string $metricType, \Throwable $exception): void
+    {
+        $this->failures++;
+
+        $firstTimeInWindow = Cache::add(
+            "overdue-scan-failed:{$metricType}:{$ticketId}",
+            true,
+            now()->addMinutes(self::FAILURE_LOG_INTERVAL_MINUTES)
+        );
+        if (! $firstTimeInWindow) {
+            return;
+        }
+
+        Log::warning('SLA overdue scan skipped a ticket that failed', [
+            'ticket_id' => $ticketId,
+            'metric_type' => $metricType,
+            'exception' => $exception::class,
+            'reason' => $exception->getMessage(),
+        ]);
     }
 
     private function enqueueSync(int $ticketId, string $metricType, Carbon $dueAt): bool
