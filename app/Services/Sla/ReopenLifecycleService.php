@@ -206,11 +206,26 @@ class ReopenLifecycleService
     }
 
     /**
+     * The configured threshold as text ("7 ngày"), not the real elapsed time:
+     * the note says which rule applied, even if the reply came on day 8 or 9.
+     */
+    private function thresholdLabel(): string
+    {
+        $minutes = max(1, (int) config('freshdesk.reopen_threshold_minutes', 10080));
+
+        return match (true) {
+            $minutes % 1440 === 0 => intdiv($minutes, 1440).' ngày',
+            $minutes % 60 === 0 => intdiv($minutes, 60).' giờ',
+            default => $minutes.' phút',
+        };
+    }
+
+    /**
      * BRD V.7 case 3: keep the old ticket ended and create a new ticket.
      */
     private function createFollowup(Ticket $ticket, TicketEvent $replyEvent, array $decision): void
     {
-        $days = intdiv((int) $decision['elapsed_seconds'], 86400);
+        $threshold = $this->thresholdLabel();
         $oldLink = $this->ticketUrl($ticket->ticket_id);
         $subject = trim((string) $ticket->subject) !== ''
             ? (string) $ticket->subject
@@ -233,7 +248,7 @@ class ReopenLifecycleService
                 'ended_at' => $decision['ended_at']->toIso8601ZuluString(),
                 'elapsed_seconds' => $decision['elapsed_seconds'],
                 'create_payload' => $createPayload,
-                'note_body' => "<div>Ticket tạo tự động do khách hàng phản hồi ticket cũ sau {$days} ngày."
+                'note_body' => "<div>Ticket tạo tự động do khách hàng phản hồi ticket cũ sau {$threshold}."
                     ." Ticket gốc: <a href=\"{$oldLink}\">#{$ticket->ticket_id}</a></div>",
                 // Freshdesk reopened the old ticket on the reply: put it back.
                 'restore_status' => $decision['freshdesk_reopened']

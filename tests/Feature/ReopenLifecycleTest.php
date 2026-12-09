@@ -126,6 +126,8 @@ class ReopenLifecycleTest extends TestCase
         $this->assertSame(self::L1_GROUP_ID, $create['group_id']);
         $this->assertSame(['subject', 'requester_id', 'group_id'], array_keys($create));
         $this->assertStringContainsString('#'.$ticket->ticket_id, $operation->payload['note_body']);
+        // The note names the 7-day rule, not the 8 days that really passed.
+        $this->assertStringContainsString('sau 7 ngày', $operation->payload['note_body']);
         $this->assertNull($operation->payload['restore_status']);
         $this->assertSame(0, TicketSlaStage::query()->where('trigger_type', 'reopen')->count());
     }
