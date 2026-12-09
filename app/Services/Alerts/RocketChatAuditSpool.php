@@ -2,12 +2,13 @@
 
 namespace App\Services\Alerts;
 
+use App\Exceptions\InvalidRocketChatAuditRecordException;
 use App\Models\RocketChatDeliveryStatus;
 use RuntimeException;
 
 class RocketChatAuditSpool
 {
-    private const STATES = ['temporary', 'pending', 'ready', 'processing'];
+    private const STATES = ['temporary', 'pending', 'ready', 'processing', 'quarantine'];
 
     /**
      * @return array{delivery_id: string, path: string}
@@ -215,7 +216,19 @@ class RocketChatAuditSpool
             throw new RuntimeException("Unable to read RocketChat audit file: {$path}");
         }
 
-        $envelope = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
+        try {
+            $envelope = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
+        } catch (\JsonException $exception) {
+            throw new InvalidRocketChatAuditRecordException(
+                "RocketChat audit file is not valid JSON: {$path}",
+                0,
+                $exception
+            );
+        }
+        if (! is_array($envelope)) {
+            throw new InvalidRocketChatAuditRecordException("RocketChat audit file is not an object: {$path}");
+        }
+
         foreach ([
             'delivery_id',
             'event_code',
@@ -224,11 +237,25 @@ class RocketChatAuditSpool
             'attempted_at',
         ] as $field) {
             if (! array_key_exists($field, $envelope)) {
-                throw new RuntimeException("RocketChat audit file is missing {$field}.");
+                throw new InvalidRocketChatAuditRecordException("RocketChat audit file is missing {$field}.");
             }
         }
 
         return $envelope;
+    }
+
+    /**
+     * Set a file that can never be processed aside for a person to look at, so
+     * it stops being tried and stops blocking the files behind it.
+     */
+    public function quarantine(string $path): string
+    {
+        $this->ensureDirectories();
+        $destination = $this->statePath('quarantine').DIRECTORY_SEPARATOR
+            .time().'--'.bin2hex(random_bytes(4)).'--'.basename($path);
+        $this->renameDurably($path, $destination);
+
+        return $destination;
     }
 
     /**

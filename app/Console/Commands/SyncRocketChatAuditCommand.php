@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Exceptions\InvalidRocketChatAuditRecordException;
 use App\Models\RocketChatDeliveryStatus;
 use App\Services\Alerts\RocketChatAuditSpool;
 use Carbon\CarbonImmutable;
@@ -30,6 +31,10 @@ class SyncRocketChatAuditCommand extends Command
         foreach ($spool->findReady($limit) as $readyPath) {
             try {
                 $claim = $spool->claimReady($readyPath);
+            } catch (InvalidRocketChatAuditRecordException $exception) {
+                $this->setAside($spool, $readyPath, $exception);
+
+                continue;
             } catch (Throwable $exception) {
                 Log::warning('Unable to claim RocketChat audit file', [
                     'file' => basename($readyPath),
@@ -59,6 +64,9 @@ class SyncRocketChatAuditCommand extends Command
 
                 $spool->acknowledge($claim['path'], $claim['token']);
                 $synced++;
+            } catch (InvalidRocketChatAuditRecordException $exception) {
+                // Retrying can never fix this file: set it aside and carry on with the rest.
+                $this->setAside($spool, $claim['path'], $exception);
             } catch (Throwable $exception) {
                 try {
                     $spool->release($claim['path'], $claim['token']);
@@ -83,6 +91,23 @@ class SyncRocketChatAuditCommand extends Command
         return self::SUCCESS;
     }
 
+    private function setAside(RocketChatAuditSpool $spool, string $path, Throwable $reason): void
+    {
+        try {
+            $destination = $spool->quarantine($path);
+            Log::warning('RocketChat audit file set aside, it can never be processed', [
+                'file' => basename($path),
+                'quarantined_as' => basename($destination),
+                'reason' => $reason->getMessage(),
+            ]);
+        } catch (Throwable $exception) {
+            Log::error('Unable to set aside an invalid RocketChat audit file', [
+                'file' => basename($path),
+                'error' => $exception->getMessage(),
+            ]);
+        }
+    }
+
     /**
      * @param  array<string, mixed>  $envelope
      * @return array{
@@ -104,17 +129,17 @@ class SyncRocketChatAuditCommand extends Command
             RocketChatDeliveryStatus::STATUS_FAILED,
             RocketChatDeliveryStatus::STATUS_UNKNOWN,
         ], true)) {
-            throw new \RuntimeException('Invalid completed RocketChat audit status.');
+            throw new InvalidRocketChatAuditRecordException('Invalid completed RocketChat audit status.');
         }
 
         $eventCode = (string) ($envelope['event_code'] ?? '');
         if (preg_match('/^[A-Z0-9_]{1,100}$/', $eventCode) !== 1) {
-            throw new \RuntimeException('Invalid RocketChat audit event code.');
+            throw new InvalidRocketChatAuditRecordException('Invalid RocketChat audit event code.');
         }
 
         $httpStatus = $envelope['http_status'] ?? null;
         if ($httpStatus !== null && (! is_int($httpStatus) || $httpStatus < 100 || $httpStatus > 599)) {
-            throw new \RuntimeException('Invalid RocketChat audit HTTP status.');
+            throw new InvalidRocketChatAuditRecordException('Invalid RocketChat audit HTTP status.');
         }
 
         return [

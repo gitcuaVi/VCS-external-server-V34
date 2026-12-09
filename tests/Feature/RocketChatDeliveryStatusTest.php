@@ -70,6 +70,33 @@ class RocketChatDeliveryStatusTest extends TestCase
         $this->assertSame(1, RocketChatDeliveryStatus::query()->count());
     }
 
+    public function test_a_broken_file_is_set_aside_and_never_blocks_the_files_behind_it(): void
+    {
+        $spool = app(RocketChatAuditSpool::class);
+        $good = (string) Str::uuid();
+        $spool->begin($good, RocketChatDeliveryStatus::EVENT_REDIS_DOWN);
+        $spool->complete($good, RocketChatDeliveryStatus::STATUS_SUCCESS, 200, 'msg', 1);
+
+        $ready = $this->root.DIRECTORY_SEPARATOR.'ready'.DIRECTORY_SEPARATOR;
+        // Sorted first, so before the fix it stopped the whole run.
+        file_put_contents($ready.'--bad-json.json', '{not json');
+        file_put_contents($ready.'--bad-code.json', json_encode([
+            'delivery_id' => 'bad-code', 'event_code' => 'lower case!', 'status' => 'success',
+            'attempt_count' => 1, 'attempted_at' => '2026-07-31T07:00:00Z',
+        ]));
+
+        $this->artisan('rocketchat-audit:sync --limit=10')->assertSuccessful();
+
+        $this->assertDatabaseHas('rocket_chat_delivery_statuses', ['delivery_id' => $good]);
+        $this->assertFileDoesNotExist($ready.'--bad-json.json');
+        $this->assertFileDoesNotExist($ready.'--bad-code.json');
+        $this->assertCount(2, glob($this->root.DIRECTORY_SEPARATOR.'quarantine'.DIRECTORY_SEPARATOR.'*'));
+
+        // Nothing is tried again on the next run.
+        $this->artisan('rocketchat-audit:sync --limit=10')->assertSuccessful();
+        $this->assertCount(2, glob($this->root.DIRECTORY_SEPARATOR.'quarantine'.DIRECTORY_SEPARATOR.'*'));
+    }
+
     public function test_admin_api_requires_auth_and_filters_without_exposing_content(): void
     {
         RocketChatDeliveryStatus::query()->create([

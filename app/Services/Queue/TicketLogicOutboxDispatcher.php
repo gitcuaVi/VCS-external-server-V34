@@ -13,6 +13,9 @@ use Illuminate\Support\Str;
 
 class TicketLogicOutboxDispatcher
 {
+    /** Most Rocket.Chat alerts one dispatcher run may send for blocked tickets. */
+    private const MAX_ALERTS_PER_RUN = 3;
+
     public function dispatch(int $limit): DispatchResult
     {
         $ids = TicketLogicOutbox::query()
@@ -187,10 +190,24 @@ class TicketLogicOutboxDispatcher
         ]);
     }
 
-    /** @param list<int> $ticketIds */
+    /**
+     * Sending an alert waits for Rocket.Chat (up to a few seconds when it is
+     * down), and this runs inside the dispatcher loop. A mass outage could block
+     * many tickets at once, so only the first few are alerted per run; every
+     * blocked ticket is still logged and listed in "Ticket bị chặn".
+     *
+     * @param  list<int>  $ticketIds
+     */
     private function alertBlocked(array $ticketIds): void
     {
-        foreach ($ticketIds as $ticketId) {
+        if (count($ticketIds) > self::MAX_ALERTS_PER_RUN) {
+            Log::warning('Blocked-ticket alerts limited for this run', [
+                'blocked' => count($ticketIds),
+                'alerted' => self::MAX_ALERTS_PER_RUN,
+            ]);
+        }
+
+        foreach (array_slice($ticketIds, 0, self::MAX_ALERTS_PER_RUN) as $ticketId) {
             try {
                 app(RocketChatService::class)->sendSystemErrorAlert(
                     new \RuntimeException('Ticket bị chặn: giao xử lý lại quá '.$this->maxRedispatch().' lần.'),

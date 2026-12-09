@@ -78,6 +78,27 @@ class TicketLogicRedispatchLimitTest extends TestCase
         $this->assertSame('blocked', $outbox->fresh()->state);
     }
 
+    public function test_a_mass_block_sends_only_a_few_alerts_in_one_run(): void
+    {
+        $rocket = \Mockery::mock(RocketChatService::class);
+        $rocket->shouldReceive('sendSystemErrorAlert')->times(3);
+        $this->app->instance(RocketChatService::class, $rocket);
+
+        $this->outbox('dispatched', ['visibility_at' => now()->subSecond(), 'redispatch_count' => 3]);
+        foreach ([96002, 96003, 96004, 96005] as $ticketId) {
+            Ticket::create(['ticket_id' => $ticketId, 'status' => 'Open', 'priority' => 'High', 'fd_created_at' => '2026-12-09T08:00:00Z']);
+            $this->outbox('dispatched', [
+                'ticket_id' => $ticketId,
+                'visibility_at' => now()->subSecond(),
+                'redispatch_count' => 3,
+            ]);
+        }
+
+        app(TicketLogicOutboxDispatcher::class)->dispatch(10);
+
+        $this->assertSame(5, TicketLogicOutbox::query()->where('state', 'blocked')->count());
+    }
+
     public function test_a_normal_ticket_is_never_counted(): void
     {
         $outbox = $this->outbox('ready');
