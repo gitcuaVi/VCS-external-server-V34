@@ -23,7 +23,6 @@ final class AdminLabels
         'failed' => 'Thất bại chưa xử lý',
         'retrying' => 'Đang chờ thử lại',
         'ready' => 'Chờ gửi',
-        'dispatched' => 'Đã vào hàng đợi',
         'processing' => 'Đang xử lý',
         'completed' => 'Hoàn tất',
         'superseded' => 'Đã bỏ qua, không gửi',

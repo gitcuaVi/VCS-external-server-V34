@@ -19,7 +19,7 @@ class FreshdeskOutboundOperation extends Model
         'coalesce_key', 'generation', 'sync_epoch', 'operation_version',
         'payload', 'state', 'lease_token', 'available_at', 'visibility_at',
         'attempt_count', 'last_error', 'remote_id', 'completed_at',
-        'reconcile_only', 'acknowledged_at', 'acknowledged_by', 'acknowledged_note',
+        'acknowledged_at', 'acknowledged_by', 'acknowledged_note',
     ];
 
     protected $casts = [
@@ -32,7 +32,6 @@ class FreshdeskOutboundOperation extends Model
         'visibility_at' => 'datetime',
         'completed_at' => 'datetime',
         'acknowledged_at' => 'datetime',
-        'reconcile_only' => 'boolean',
     ];
 
     /** Failed operations an operator has not marked as handled. */
