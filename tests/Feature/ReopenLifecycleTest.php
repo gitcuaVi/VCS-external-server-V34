@@ -124,7 +124,7 @@ class ReopenLifecycleTest extends TestCase
         $this->assertArrayNotHasKey('status', $create);
         $this->assertArrayNotHasKey('priority', $create);
         $this->assertSame(self::L1_GROUP_ID, $create['group_id']);
-        $this->assertSame(['subject', 'description', 'requester_id', 'group_id'], array_keys($create));
+        $this->assertSame(['subject', 'requester_id', 'group_id'], array_keys($create));
         $this->assertStringContainsString('#'.$ticket->ticket_id, $operation->payload['note_body']);
         $this->assertNull($operation->payload['restore_status']);
         $this->assertSame(0, TicketSlaStage::query()->where('trigger_type', 'reopen')->count());

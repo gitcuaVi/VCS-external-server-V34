@@ -219,8 +219,6 @@ class ReopenLifecycleService
         // Status and priority are left out on purpose: Freshdesk applies its own defaults to a new ticket.
         $createPayload = array_filter([
             'subject' => $subject,
-            'description' => "<div>Khách hàng phản hồi ticket #{$ticket->ticket_id} sau {$days} ngày kể từ khi ticket kết thúc."
-                ." Ticket gốc: <a href=\"{$oldLink}\">#{$ticket->ticket_id}</a></div>",
             'requester_id' => $ticket->requester_id ? (int) $ticket->requester_id : null,
             'group_id' => $this->reopenGroupId(),
         ], static fn (mixed $value): bool => $value !== null);
