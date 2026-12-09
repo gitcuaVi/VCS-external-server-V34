@@ -55,6 +55,8 @@ class TicketLogicOutboxService
             'requested_generation' => $generation,
             'available_at' => $idle ? now()->addSeconds(20) : $outbox->available_at,
             'last_error' => null,
+            // A row just created in this call has not loaded the column default yet.
+            'redispatch_count' => $idle ? 0 : (int) $outbox->redispatch_count,
         ])->save();
 
         $event->forceFill([

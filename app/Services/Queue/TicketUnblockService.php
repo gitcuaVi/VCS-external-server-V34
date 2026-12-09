@@ -136,6 +136,7 @@ class TicketUnblockService
             'visibility_at' => null,
             'available_at' => now(),
             'last_error' => null,
+            'redispatch_count' => 0,
         ])->save();
 
         return $reset;

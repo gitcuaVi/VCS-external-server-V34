@@ -549,6 +549,7 @@ class ProcessTicketEventJob implements ShouldQueue
                 'visibility_at' => null,
                 'heartbeat_at' => now(),
                 'last_error' => null,
+                'redispatch_count' => 0,
             ])->save();
 
             $ticket->touch();

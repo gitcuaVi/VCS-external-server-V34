@@ -25,6 +25,12 @@ return [
         'key' => env('FRESHDESK_API_RATE_LIMIT_KEY', 'freshdesk:api:global'),
     ],
 
+    // A ticket handed out again this many times without finishing (worker died,
+    // Redis down) is blocked, so it shows in "Ticket bị chặn" instead of looping.
+    'ticket_logic' => [
+        'max_redispatch' => (int) env('FRESHDESK_LOGIC_MAX_REDISPATCH', 5),
+    ],
+
     'group_sync' => [
         'refresh_cooldown_seconds' => (int) env('FRESHDESK_GROUP_REFRESH_COOLDOWN_SECONDS', 1800),
         'missing_ttl_seconds' => (int) env('FRESHDESK_GROUP_MISSING_TTL_SECONDS', 1800),
