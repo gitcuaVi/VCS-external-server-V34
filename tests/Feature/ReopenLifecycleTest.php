@@ -311,26 +311,16 @@ class ReopenLifecycleTest extends TestCase
         Http::assertNotSent(fn (Request $request): bool => $request->method() === 'PUT');
     }
 
-    public function test_followup_operation_saves_the_new_ticket_id_and_removes_the_operation_tag(): void
+    public function test_followup_operation_saves_the_new_ticket_id_and_puts_no_tag_on_it(): void
     {
         $ticket = $this->closedTicket();
         $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
         $this->reply($ticket, '2026-08-10T10:00:01Z');
         $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
 
-        $this->freshdesk = function (Request $request) {
-            if ($request->method() === 'GET' && str_contains($request->url(), '/search/tickets')) {
-                return Http::response(['results' => [], 'total' => 0], 200);
-            }
-            if ($request->method() === 'GET' && str_contains($request->url(), '/tickets/99001')) {
-                return Http::response(['id' => 99001, 'tags' => ['L1', 'v34op-0123456789abcdef0123']], 200);
-            }
-            if ($request->method() === 'POST' && str_ends_with($request->url(), '/api/v2/tickets')) {
-                return Http::response(['id' => 99001], 201);
-            }
-
-            return Http::response(['success' => true], 200);
-        };
+        $this->freshdesk = fn (Request $request) => $request->method() === 'POST' && str_ends_with($request->url(), '/api/v2/tickets')
+            ? Http::response(['id' => 99001], 201)
+            : Http::response(['success' => true], 200);
 
         $remote = $this->runClaimedOperation($operation, 'createFollowupTicket');
 
@@ -338,10 +328,42 @@ class ReopenLifecycleTest extends TestCase
         $this->assertSame('99001', $operation->fresh()->remote_id);
         Http::assertSent(fn (Request $request): bool => $request->method() === 'POST'
             && str_ends_with($request->url(), '/api/v2/tickets')
-            && collect($request['tags'])->contains(fn ($tag) => str_starts_with($tag, 'v34op-')));
-        Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
-            && str_ends_with($request->url(), '/tickets/99001')
-            && $request['tags'] === ['L1']);
+            && ! isset($request['tags']));
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/search/tickets'));
+        Http::assertNotSent(fn (Request $request): bool => $request->method() === 'PUT'
+            && str_ends_with($request->url(), '/tickets/99001'));
+    }
+
+    public function test_followup_with_a_lost_response_stops_for_a_manual_check_and_never_posts_twice(): void
+    {
+        $ticket = $this->closedTicket();
+        $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
+        $this->reply($ticket, '2026-08-10T10:00:01Z');
+        $operation = FreshdeskOutboundOperation::query()->where('operation_type', 'create_followup_ticket')->sole();
+
+        $posts = 0;
+        $this->freshdesk = function (Request $request) use (&$posts) {
+            if ($request->method() === 'POST') {
+                $posts++;
+            }
+
+            throw new \Illuminate\Http\Client\ConnectionException('timeout');
+        };
+
+        $lease = (string) Str::uuid();
+        $operation->update(['state' => 'dispatched', 'lease_token' => $lease]);
+        (new ExecuteFreshdeskOutboundOperationJob(
+            $operation->operation_id,
+            $lease,
+            (int) $operation->generation,
+            (int) $operation->sync_epoch,
+            (int) $operation->operation_version
+        ))->handle(app(AppTimerSyncService::class), app(FreshdeskApiService::class));
+
+        $operation = $operation->fresh();
+        $this->assertSame('failed', $operation->state);
+        $this->assertStringContainsString('Kiểm tra trên Freshdesk', (string) $operation->last_error);
+        $this->assertSame(1, $posts);
     }
 
     public function test_followup_retry_with_a_saved_ticket_id_never_creates_a_second_ticket(): void
@@ -361,9 +383,6 @@ class ReopenLifecycleTest extends TestCase
         $this->assertSame('99001', $remote);
         Http::assertNotSent(fn (Request $request): bool => $request->method() === 'POST');
         Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), '/search/tickets'));
-        Http::assertSent(fn (Request $request): bool => $request->method() === 'PUT'
-            && str_ends_with($request->url(), '/tickets/99001')
-            && $request['tags'] === ['L1']);
     }
 
     public function test_followup_retry_after_a_rate_limit_on_the_link_note_still_finishes_the_ticket(): void

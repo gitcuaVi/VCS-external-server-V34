@@ -330,33 +330,6 @@ class FreshdeskApiService
     }
 
     /**
-     * Reconcile a POST operation by its deterministic marker before retrying.
-     */
-    public function findTicketByOperationMarker(string $marker): ?array
-    {
-        if (empty($this->domain) || empty($this->apiKey)) {
-            throw new \RuntimeException('Freshdesk credentials are missing.');
-        }
-
-        $this->rateLimiter->acquire('find_ticket_by_operation_marker');
-
-        $response = Http::withBasicAuth($this->apiKey, 'X')
-            ->timeout(30)
-            ->get("https://{$this->domain}/api/v2/search/tickets", [
-                'query' => "\"tag:'{$marker}'\"",
-            ]);
-
-        if (!$response->successful()) {
-            throw new \RuntimeException(
-                "Freshdesk marker reconciliation failed (status={$response->status()})."
-            );
-        }
-
-        $results = $response->json('results');
-        return is_array($results) && isset($results[0]) ? $results[0] : null;
-    }
-
-    /**
      * Add a private note to a ticket on Freshdesk.
      */
     public function addTicketNote(int $ticketId, string $body, bool $private = true): bool

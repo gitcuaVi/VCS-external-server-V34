@@ -181,14 +181,13 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
                 ->where('sync_epoch', $this->syncEpoch)
                 ->where('operation_version', $this->operationVersion)
                 ->update([
-                    'state' => 'ready',
-                    'reconcile_only' => true,
+                    'state' => 'failed',
+                    'completed_at' => now(),
                     'lease_token' => null,
                     'visibility_at' => null,
-                    'available_at' => now()->addMinutes(2),
                     'last_error' => $exception->getMessage(),
                 ]);
-            Log::warning('Freshdesk outbound operation outcome uncertain, reconcile scheduled', [
+            Log::warning('Freshdesk outbound operation outcome unknown, stopped for a manual check', [
                 ...$this->outboundContext($operation),
                 'reason' => $exception->getMessage(),
             ]);
@@ -336,16 +335,16 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     }
 
     /**
-     * The new ticket is created with the operation tag so an unconfirmed POST
-     * can be found again instead of being sent twice. Once the new ticket ID
-     * is saved on the operation, retries use that ID, and the tag is removed
-     * from the ticket as the last step.
+     * No tag or other marker is put on the new ticket. Once the new ticket ID
+     * is saved on the operation, retries use that ID and never POST again. If
+     * the POST outcome is unknown (timeout, connection lost), nothing is sent
+     * a second time: the operation stops as failed so a person can check
+     * Freshdesk first.
      */
     private function createFollowupTicket(
         FreshdeskApiService $freshdesk,
         FreshdeskOutboundOperation $operation
     ): string {
-        $marker = $this->marker();
         $savedId = (int) ($operation->remote_id ?? 0);
         $remoteId = $savedId;
 
@@ -353,25 +352,20 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         // too, unless the run that saved the ID was interrupted before they
         // completed (finish_pending), e.g. by the API rate limit.
         if ($savedId === 0) {
-            [$remoteId, $foundByMarker] = $this->findOrCreateFollowupTicket($freshdesk, $operation, $marker);
+            $remoteId = $this->createFollowupOnce($freshdesk, $operation);
 
-            // A ticket found by marker on a normal retry was finished by the run
-            // that created it; only an unconfirmed POST still needs finishing.
-            $needsFinish = ! $foundByMarker || $operation->reconcile_only;
-
-            // Save the ID before the tag can be removed, so a retry never
-            // depends on the tag to find this ticket. The pending flag is
-            // saved with it, so an interrupted finish is picked up again.
-            $saved = $needsFinish
-                ? $this->savePayloadFlags($operation, ['finish_pending' => true], ['remote_id' => (string) $remoteId])
-                : $this->updateClaimed(['remote_id' => (string) $remoteId]);
+            // The pending flag is saved with the ID, so an interrupted finish
+            // is picked up again.
+            $saved = $this->savePayloadFlags(
+                $operation,
+                ['finish_pending' => true],
+                ['remote_id' => (string) $remoteId]
+            );
             if ($saved === 1) {
                 $savedId = $remoteId;
             }
 
-            if ($needsFinish) {
-                $this->finishFollowupTicket($freshdesk, $operation, $remoteId);
-            }
+            $this->finishFollowupTicket($freshdesk, $operation, $remoteId);
         } elseif ($operation->payload['finish_pending'] ?? false) {
             $this->finishFollowupTicket($freshdesk, $operation, $remoteId);
         }
@@ -387,72 +381,33 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             );
         }
 
-        if ($savedId > 0) {
-            $this->removeOperationMarkers($freshdesk, $savedId);
-        }
-
         return (string) $remoteId;
     }
 
-    /**
-     * @return array{0: int, 1: bool} the new ticket ID and whether it was
-     *                                 found by the operation tag
-     */
-    private function findOrCreateFollowupTicket(
+    /** One POST, never repeated blindly: the new ticket ID, or an exception. */
+    private function createFollowupOnce(
         FreshdeskApiService $freshdesk,
-        FreshdeskOutboundOperation $operation,
-        string $marker
-    ): array {
-        $existing = $freshdesk->findTicketByOperationMarker($marker);
-        if (! empty($existing['id'])) {
-            return [(int) $existing['id'], true];
-        }
-
-        if ($operation->reconcile_only) {
-            throw new UncertainFreshdeskOutcomeException(
-                'Freshdesk marker is not visible yet; POST will not be repeated blindly.'
-            );
-        }
-
-        $payload = $operation->payload['create_payload'] ?? [];
-        $payload['tags'] = array_values(array_unique(array_merge($payload['tags'] ?? [], [$marker])));
-        $created = $freshdesk->createTicket($payload);
+        FreshdeskOutboundOperation $operation
+    ): int {
+        $created = $freshdesk->createTicket($operation->payload['create_payload'] ?? []);
         if (! empty($created['id'])) {
-            return [(int) $created['id'], false];
+            return (int) $created['id'];
         }
 
         $context = $freshdesk->getLastErrorContext() ?? [];
         if (($context['outcome_unknown'] ?? false) === true) {
             throw new UncertainFreshdeskOutcomeException(
-                'Freshdesk follow-up POST outcome requires reconciliation.'
+                'Chưa rõ Freshdesk đã tạo ticket mới chưa (mất phản hồi). '
+                .'Kiểm tra trên Freshdesk trước khi thử lại, vì thử lại có thể tạo trùng ticket.'
             );
         }
         $this->throwForFailedCall($freshdesk, 'Freshdesk follow-up POST failed.');
     }
 
     /**
-     * Remove the internal operation tag from a ticket. Safe to repeat: no PUT
-     * is sent when the tag is already gone.
+     * Tags named v34op-... were put on follow-up tickets by an earlier version.
+     * They are dropped wherever a ticket's tags are rewritten anyway.
      */
-    private function removeOperationMarkers(FreshdeskApiService $freshdesk, int $ticketId): void
-    {
-        $remote = $freshdesk->getTicket($ticketId);
-        if (! is_array($remote)) {
-            throw new \RuntimeException('Unable to read Freshdesk ticket before removing the operation tag.');
-        }
-
-        $tags = is_array($remote['tags'] ?? null) ? $remote['tags'] : [];
-        $kept = $this->withoutOperationMarkers($tags);
-        if (count($kept) === count($tags)) {
-            return;
-        }
-
-        if (! $freshdesk->updateTicket($ticketId, ['tags' => $kept])) {
-            $this->throwForFailedCall($freshdesk, 'Freshdesk operation tag removal PUT failed.');
-        }
-    }
-
-    /** Drop every internal operation tag (v34op-...), keeping all other tags. */
     private function withoutOperationMarkers(array $tags): array
     {
         return array_values(array_filter(
@@ -711,11 +666,6 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         }
 
         return $fallback;
-    }
-
-    private function marker(): string
-    {
-        return self::MARKER_PREFIX.substr(str_replace('-', '', $this->operationId), 0, 20);
     }
 
     /** A 404 / 405 on the ticket itself means every later update would fail the same way. */
