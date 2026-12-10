@@ -223,7 +223,7 @@ class ReleaseOneSafetyFixesTest extends TestCase
         Http::assertSentCount(3);
     }
 
-    public function test_failed_due_date_note_keeps_the_operation_completed_and_marks_the_missing_note(): void
+    public function test_failed_due_date_note_retries_the_note_without_updating_the_ticket_again(): void
     {
         config(['freshdesk.domain' => 'freshdesk.test', 'freshdesk.api_key' => 'test-key']);
         Ticket::create([
@@ -248,30 +248,120 @@ class ReleaseOneSafetyFixesTest extends TestCase
             'lease_token' => $leaseToken,
             'available_at' => now(),
         ]);
-        Http::fake(function ($request) {
+        $noteWorks = false;
+        $remoteCount = 0;
+        Http::fake(function ($request) use (&$noteWorks, &$remoteCount) {
             if ($request->method() === 'GET') {
                 return Http::response([
                     'id' => 18325,
+                    'due_by' => $remoteCount > 0 ? '2026-08-05T08:00:00+00:00' : null,
                     'tags' => [],
-                    'custom_fields' => ['cf_number_of_due_date_changes_1' => 0, 'cf_processing_mode_1' => 'priority-driven'],
+                    'custom_fields' => [
+                        'cf_number_of_due_date_changes_1' => $remoteCount,
+                        'cf_processing_mode_1' => $remoteCount > 0 ? 'due-driven' : 'priority-driven',
+                    ],
                 ]);
             }
+            if ($request->method() === 'PUT') {
+                $remoteCount++;
 
-            return str_ends_with($request->url(), '/notes')
-                ? Http::response(['message' => 'server error'], 500)
-                : Http::response(['success' => true], 200);
+                return Http::response(['success' => true], 200);
+            }
+
+            return $noteWorks
+                ? Http::response(['id' => 1], 201)
+                : Http::response(['message' => 'server error'], 500);
         });
 
-        (new ExecuteFreshdeskOutboundOperationJob($operationId, $leaseToken, 0, 0, 1))->handle(
+        $run = fn () => (new ExecuteFreshdeskOutboundOperationJob($operationId, $leaseToken, 0, 0, 1))->handle(
             $this->mock(AppTimerSyncService::class),
             app(FreshdeskApiService::class)
         );
+        $run();
+
+        // The Due Date is updated, the note failed: the operation waits for a retry.
+        $operation = FreshdeskOutboundOperation::query()->findOrFail($operationId);
+        $this->assertSame('ready', $operation->state);
+        $this->assertTrue($operation->payload['due_applied']);
+        $this->assertArrayNotHasKey('note_added', $operation->payload);
+
+        // Next run: the note works, and the ticket is not updated a second time.
+        $noteWorks = true;
+        $operation->update(['state' => 'dispatched', 'lease_token' => $leaseToken, 'available_at' => now()]);
+        $run();
+
+        $operation = $operation->fresh();
+        $this->assertSame('completed', $operation->state);
+        $this->assertTrue($operation->payload['note_added']);
+        $this->assertSame('18325', (string) $operation->remote_id);
+        $this->assertSame(1, collect(Http::recorded())->filter(
+            fn (array $pair): bool => $pair[0]->method() === 'PUT'
+        )->count());
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/notes')
+            && str_contains($request['body'], 'Thay đổi Due Date lần 1'));
+    }
+
+    public function test_failed_group_note_retries_the_note_without_changing_the_group_again(): void
+    {
+        config(['freshdesk.domain' => 'freshdesk.test', 'freshdesk.api_key' => 'test-key']);
+        Ticket::create([
+            'ticket_id' => 18326,
+            'status' => 'Open',
+            'priority' => 'High',
+            'fd_created_at' => '2026-07-30T08:00:00Z',
+        ]);
+        $operationId = (string) Str::uuid();
+        $leaseToken = (string) Str::uuid();
+        FreshdeskOutboundOperation::create([
+            'operation_id' => $operationId,
+            'idempotency_key' => 'change-group:note-fails',
+            'ticket_id' => 18326,
+            'operation_type' => 'change_group',
+            'coalesce_key' => 'change_group',
+            'generation' => 0,
+            'sync_epoch' => 0,
+            'operation_version' => 1,
+            'payload' => ['old_group_id' => '11', 'new_group_id' => '22'],
+            'state' => 'dispatched',
+            'lease_token' => $leaseToken,
+            'available_at' => now(),
+        ]);
+        $noteWorks = false;
+        $remoteGroup = 11;
+        Http::fake(function ($request) use (&$noteWorks, &$remoteGroup) {
+            if ($request->method() === 'GET') {
+                return Http::response(['id' => 18326, 'group_id' => $remoteGroup]);
+            }
+            if ($request->method() === 'PUT') {
+                $remoteGroup = 22;
+
+                return Http::response(['success' => true], 200);
+            }
+
+            return $noteWorks ? Http::response(['id' => 1], 201) : Http::response(['message' => 'error'], 500);
+        });
+
+        $run = fn () => (new ExecuteFreshdeskOutboundOperationJob($operationId, $leaseToken, 0, 0, 1))->handle(
+            $this->mock(AppTimerSyncService::class),
+            app(FreshdeskApiService::class)
+        );
+        $run();
 
         $operation = FreshdeskOutboundOperation::query()->findOrFail($operationId);
+        $this->assertSame('ready', $operation->state);
+        $this->assertNotEmpty($operation->payload['note_body']);
+        $this->assertArrayNotHasKey('note_added', $operation->payload);
+
+        $noteWorks = true;
+        $operation->update(['state' => 'dispatched', 'lease_token' => $leaseToken, 'available_at' => now()]);
+        $run();
+
+        $operation = $operation->fresh();
         $this->assertSame('completed', $operation->state);
-        $this->assertNotEmpty($operation->payload['link_note_error']);
-        $this->assertStringContainsString('Thay đổi Due Date lần 1', $operation->payload['note_body']);
-        $this->assertSame('18325', (string) $operation->remote_id);
+        $this->assertTrue($operation->payload['note_added']);
+        $this->assertSame(1, collect(Http::recorded())->filter(
+            fn (array $pair): bool => $pair[0]->method() === 'PUT'
+        )->count());
     }
 
     public function test_due_date_webhook_preserves_incoming_due_driven_mode(): void

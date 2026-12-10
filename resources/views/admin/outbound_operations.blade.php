@@ -139,9 +139,9 @@
                                         <i class="fa-solid fa-rotate mr-1"></i> Đồng bộ lại ticket
                                     </button>
                                 </form>
-                            @elseif($op->state === 'completed' && in_array($op->operation_type, ['create_followup_ticket', 'change_due_date'], true) && ! empty($op->payload['link_note_error']))
+                            @elseif(($noteTicketId = \App\Services\Queue\OutboundRetryService::pendingNoteTicketId($op)) !== null)
                                 <form method="POST" action="{{ route('admin.outbound.followup_note', $op->operation_id) }}"
-                                    onsubmit="return confirm('Thêm lại ghi chú vào ticket {{ $op->remote_id }}?')">
+                                    onsubmit="return confirm('Thêm lại ghi chú vào ticket {{ $noteTicketId }}?')">
                                     @csrf
                                     <button type="submit" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-1.5 rounded-lg transition-colors">
                                         <i class="fa-solid fa-note-sticky mr-1"></i> Thêm lại ghi chú

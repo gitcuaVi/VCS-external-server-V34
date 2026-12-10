@@ -419,9 +419,10 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     /**
      * BRD V.7 case 3, after the new ticket exists: private note linking the old
      * ticket, put the old ticket back to its End status if Freshdesk reopened
-     * it, and record the link on the new ticket. A failed call is logged, not
-     * retried. A rate limit stops the job instead; the retry runs the steps
-     * again, skipping the note once it was added (a retry would add it twice).
+     * it, and record the link on the new ticket. A failed old-ticket update is
+     * logged, not retried. A failed note, or a rate limit, stops the job and the
+     * retry runs the steps again, skipping the note once it was added (a retry
+     * would add it twice).
      */
     private function finishFollowupTicket(
         FreshdeskApiService $freshdesk,
@@ -430,19 +431,6 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
     ): void {
         $payload = $operation->payload ?? [];
         $sourceTicketId = (int) ($payload['source_ticket_id'] ?? $operation->ticket_id);
-
-        if (! empty($payload['note_body']) && ! ($payload['link_note_added'] ?? false)) {
-            $flags = ['link_note_added' => true];
-            if (! $freshdesk->addTicketNote($newTicketId, (string) $payload['note_body'], true)) {
-                Log::warning('Freshdesk follow-up ticket created but the link note could not be added', [
-                    ...$this->outboundContext($operation),
-                    'new_ticket_id' => $newTicketId,
-                ]);
-                // Shown on the Freshdesk sync page, where an operator can add the note again.
-                $flags['link_note_error'] = "Ticket {$newTicketId} đã tạo nhưng chưa thêm được ghi chú liên kết.";
-            }
-            $this->savePayloadFlags($operation, $flags);
-        }
 
         if (! empty($payload['restore_status'])
             && ! $freshdesk->updateTicket($sourceTicketId, ['status' => (int) $payload['restore_status']])) {
@@ -457,6 +445,18 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             'source_ticket_id' => $sourceTicketId,
             'creation_reason' => $payload['creation_reason'] ?? null,
         ]);
+
+        // Last, so a failing note never holds back the steps above. A failed note
+        // retries the operation: the new ticket is not created again, and the
+        // note is added once it works.
+        if (! empty($payload['note_body']) && ! ($payload['link_note_added'] ?? false)) {
+            if (! $freshdesk->addTicketNote($newTicketId, (string) $payload['note_body'], true)) {
+                throw new \RuntimeException(
+                    "Ticket {$newTicketId} đã tạo nhưng chưa thêm được ghi chú liên kết."
+                );
+            }
+            $this->savePayloadFlags($operation, ['link_note_added' => true]);
+        }
 
         $this->savePayloadFlags($operation, ['finish_pending' => false]);
     }
@@ -502,35 +502,43 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
 
         $alreadyApplied = $this->sameInstant($remote['due_by'] ?? null, $dueDate)
             && ($customFields[$processingModeKey] ?? null) === 'due-driven';
-        if ($alreadyApplied) {
+        // This operation's own PUT went through on an earlier run (note still to do).
+        $updateDone = (bool) ($operation->payload['due_applied'] ?? false);
+        if ($updateDone ? (bool) ($operation->payload['note_added'] ?? false) : $alreadyApplied) {
             return (string) $operation->ticket_id;
         }
 
-        $updatedFields = [
-            $countKey => $nextCount,
-            $processingModeKey => 'due-driven',
-        ];
-        if (! empty($operation->payload['processing_phase'])) {
-            $updatedFields[$phaseKey] = $operation->payload['processing_phase'];
-        }
-        if (! empty($operation->payload['reason'])) {
-            $updatedFields[$reasonKey] = $operation->payload['reason'];
-        }
+        $changeCount = $updateDone ? max(1, (int) ($customFields[$countKey] ?? 0)) : $nextCount;
+        $dueDateTag = "due_date_change ({$changeCount})";
 
-        $tagPattern = '/^due_date_change(?:\s*\((\d+)\))?$/i';
-        $filteredTags = array_values(array_filter(
-            $tags,
-            static fn (mixed $tag): bool => ! preg_match($tagPattern, trim((string) $tag))
-        ));
-        $dueDateTag = "due_date_change ({$nextCount})";
-        $filteredTags[] = $dueDateTag;
+        if (! $updateDone) {
+            $updatedFields = [
+                $countKey => $nextCount,
+                $processingModeKey => 'due-driven',
+            ];
+            if (! empty($operation->payload['processing_phase'])) {
+                $updatedFields[$phaseKey] = $operation->payload['processing_phase'];
+            }
+            if (! empty($operation->payload['reason'])) {
+                $updatedFields[$reasonKey] = $operation->payload['reason'];
+            }
 
-        if (! $freshdesk->updateTicket($operation->ticket_id, [
-            'due_by' => $dueDate,
-            'custom_fields' => $updatedFields,
-            'tags' => array_values(array_unique($filteredTags)),
-        ])) {
-            $this->throwForFailedCall($freshdesk, 'Freshdesk Due Date PUT failed.');
+            $tagPattern = '/^due_date_change(?:\s*\((\d+)\))?$/i';
+            $filteredTags = array_values(array_filter(
+                $tags,
+                static fn (mixed $tag): bool => ! preg_match($tagPattern, trim((string) $tag))
+            ));
+            $filteredTags[] = $dueDateTag;
+
+            if (! $freshdesk->updateTicket($operation->ticket_id, [
+                'due_by' => $dueDate,
+                'custom_fields' => $updatedFields,
+                'tags' => array_values(array_unique($filteredTags)),
+            ])) {
+                $this->throwForFailedCall($freshdesk, 'Freshdesk Due Date PUT failed.');
+            }
+            // Saved at once, so a retry caused by the note never updates the ticket again.
+            $this->savePayloadFlags($operation, ['due_applied' => true]);
         }
 
         $displayDueDate = rescue(
@@ -542,7 +550,7 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         );
 
         $noteLines = [
-            "Thay đổi Due Date lần {$nextCount}",
+            "Thay đổi Due Date lần {$changeCount}",
             "- Due Date mới: {$displayDueDate}",
             '- Processing Mode: due-driven',
             "- Tag: {$dueDateTag}",
@@ -557,30 +565,18 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             $noteLines[] = '- Người thực hiện: '.$operation->payload['agent_name'];
         }
 
+        // A failed note retries the operation: the update above is skipped next time.
+        // A rate limit stops the job the same way.
+        // Kept with the operation, so the note can still be added by hand if the
+        // retries run out.
         $noteBody = implode("\n", $noteLines);
-        try {
-            $noteAdded = $freshdesk->addTicketNote($operation->ticket_id, $noteBody, true);
-        } catch (FreshdeskApiRateLimitExceededException $exception) {
-            $noteAdded = false;
-            Log::info('Freshdesk Due Date audit note skipped because the API limit is full', [
-                'operation_id' => $operation->operation_id,
-                'ticket_id' => $operation->ticket_id,
-                'retry_after_seconds' => $exception->retryAfterSeconds,
-            ]);
+        $this->savePayloadFlags($operation, ['note_body' => $noteBody]);
+        if (! $freshdesk->addTicketNote($operation->ticket_id, $noteBody, true)) {
+            throw new \RuntimeException(
+                "Ticket {$operation->ticket_id} đã đổi Due Date nhưng chưa thêm được ghi chú kiểm tra."
+            );
         }
-
-        if (! $noteAdded) {
-            Log::warning('Freshdesk Due Date updated but audit note could not be added', [
-                'operation_id' => $operation->operation_id,
-                'ticket_id' => $operation->ticket_id,
-            ]);
-            // The Due Date itself is already updated, so the operation still completes.
-            // Shown on the Freshdesk sync page, where an operator can add the note again.
-            $this->savePayloadFlags($operation, [
-                'note_body' => $noteBody,
-                'link_note_error' => "Ticket {$operation->ticket_id} đã đổi Due Date nhưng chưa thêm được ghi chú.",
-            ]);
-        }
+        $this->savePayloadFlags($operation, ['note_added' => true]);
 
         return (string) $operation->ticket_id;
     }
@@ -602,6 +598,11 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
         FreshdeskApiService $freshdesk,
         FreshdeskOutboundOperation $operation
     ): string {
+        // Group and note are both done (the note was added by hand after the retries ran out).
+        if (! empty($operation->payload['note_added'])) {
+            return (string) $operation->ticket_id;
+        }
+
         $remote = $freshdesk->getTicket($operation->ticket_id);
         if (! is_array($remote)) {
             throw new \RuntimeException('Unable to reconcile Freshdesk ticket before Group update.');
@@ -641,10 +642,14 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             "<strong>Người thay đổi:</strong> {$agentName}",
         ]);
 
+        // Kept with the operation, so the note can still be added by hand if the
+        // retries run out. Saved only once the Group is right.
+        $this->savePayloadFlags($operation, ['note_body' => $noteBody]);
         if (! $freshdesk->addTicketNote($operation->ticket_id, $noteBody, true)) {
             // addTicketNote does not record an error context, so treat it as transient.
             throw new \RuntimeException('Freshdesk Group audit note POST failed.');
         }
+        $this->savePayloadFlags($operation, ['note_added' => true]);
 
         return (string) $operation->ticket_id;
     }

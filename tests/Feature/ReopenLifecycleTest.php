@@ -440,7 +440,7 @@ class ReopenLifecycleTest extends TestCase
         $this->assertFalse($operation->fresh()->payload['finish_pending']);
     }
 
-    public function test_followup_with_a_failed_link_note_completes_and_shows_the_error_for_the_operator(): void
+    public function test_followup_with_a_failed_link_note_retries_without_creating_a_second_ticket(): void
     {
         $ticket = $this->closedTicket();
         $this->statusEvent($ticket, 'Closed', 'Open', '2026-08-10T10:00:03Z');
@@ -477,12 +477,25 @@ class ReopenLifecycleTest extends TestCase
             (int) $operation->operation_version
         ))->handle(app(AppTimerSyncService::class), app(FreshdeskApiService::class));
 
+        // The ticket exists and is linked, but the note failed: the operation waits for a retry.
         $operation = $operation->fresh();
-        $this->assertSame('completed', $operation->state);
+        $this->assertSame('ready', $operation->state);
         $this->assertSame('99001', $operation->remote_id);
         $this->assertStringContainsString('99001', (string) $operation->last_error);
-        $this->assertNotEmpty($operation->payload['link_note_error']);
+        $this->assertTrue($operation->payload['finish_pending']);
+        $this->assertArrayNotHasKey('link_note_added', $operation->payload);
         $this->assertSame($ticket->ticket_id, (int) $newTicket->fresh()->source_ticket_id);
+
+        // The note works on the next run; the ticket is not created again.
+        $this->freshdesk = fn (Request $request) => Http::response(['id' => 99001, 'success' => true], 200);
+        $this->runClaimedOperation($operation, 'createFollowupTicket');
+
+        $operation = $operation->fresh();
+        $this->assertTrue($operation->payload['link_note_added']);
+        $this->assertFalse($operation->payload['finish_pending']);
+        $this->assertSame(1, collect(Http::recorded())->filter(
+            fn (array $pair): bool => $pair[0]->method() === 'POST' && str_ends_with($pair[0]->url(), '/api/v2/tickets')
+        )->count());
     }
 
     public function test_followup_retry_after_a_rate_limit_on_the_old_ticket_update_does_not_repeat_the_note(): void

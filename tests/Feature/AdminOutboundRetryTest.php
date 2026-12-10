@@ -149,7 +149,7 @@ class AdminOutboundRetryTest extends TestCase
     public function test_page_offers_to_add_a_missing_followup_note_again(): void
     {
         $op = $this->followupWithMissingNote();
-        $this->operation('create_followup_ticket', 'completed', ['remote_id' => '99002', 'payload' => ['note_body' => 'x']]);
+        $this->operation('create_followup_ticket', 'completed', ['remote_id' => '99002', 'payload' => ['note_body' => 'x', 'link_note_added' => true]]);
 
         $page = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)->get('/admin/outbound-operations?state=completed')->assertOk();
 
@@ -183,13 +183,42 @@ class AdminOutboundRetryTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_missing_due_date_note_is_added_to_the_ticket_itself(): void
+    public function test_due_date_note_missing_after_the_retries_ran_out_can_still_be_added(): void
     {
         config(['freshdesk.domain' => 'qa.freshdesk.test', 'freshdesk.api_key' => 'qa-key']);
-        $op = $this->operation('change_due_date', 'completed', [
-            'remote_id' => '99010',
-            'last_error' => 'x',
-            'payload' => ['note_body' => 'due note', 'link_note_error' => 'x'],
+        // Failed after the retry window: the Due Date was updated, the note never went out.
+        $op = $this->operation('change_due_date', 'failed', [
+            'last_error' => 'Quá thời gian chờ gửi tối đa',
+            'payload' => ['note_body' => 'due note', 'due_applied' => true],
+        ]);
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/outbound-operations?state=failed')->assertOk()->assertSee('Thêm lại ghi chú');
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('success');
+
+        $op = $op->fresh();
+        $this->assertTrue($op->payload['note_added']);
+        $this->assertSame('failed', $op->state);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), "/tickets/{$op->ticket_id}/notes")
+            && $request['body'] === 'due note');
+
+        // Nothing is left to add: a second click sends nothing.
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('error');
+        Http::assertSentCount(1);
+    }
+
+    public function test_group_note_missing_after_the_retries_ran_out_can_still_be_added(): void
+    {
+        config(['freshdesk.domain' => 'qa.freshdesk.test', 'freshdesk.api_key' => 'qa-key']);
+        $op = $this->operation('change_group', 'failed', [
+            'last_error' => 'Quá thời gian chờ gửi tối đa',
+            'payload' => ['note_body' => 'group note'],
         ]);
         Http::fake(['*' => Http::response(['id' => 1], 201)]);
 
@@ -197,9 +226,26 @@ class AdminOutboundRetryTest extends TestCase
             ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
             ->assertSessionHas('success');
 
-        $this->assertArrayNotHasKey('link_note_error', $op->fresh()->payload);
-        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/tickets/99010/notes')
-            && $request['body'] === 'due note');
+        $this->assertTrue($op->fresh()->payload['note_added']);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), "/tickets/{$op->ticket_id}/notes")
+            && $request['body'] === 'group note');
+    }
+
+    public function test_followup_note_missing_after_the_retries_ran_out_goes_to_the_new_ticket(): void
+    {
+        config(['freshdesk.domain' => 'qa.freshdesk.test', 'freshdesk.api_key' => 'qa-key']);
+        $op = $this->operation('create_followup_ticket', 'failed', [
+            'remote_id' => '99011',
+            'payload' => ['note_body' => 'link note', 'finish_pending' => true],
+        ]);
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('success');
+
+        $this->assertTrue($op->fresh()->payload['link_note_added']);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/tickets/99011/notes'));
     }
 
     public function test_failed_note_retry_keeps_the_marker(): void
@@ -219,7 +265,7 @@ class AdminOutboundRetryTest extends TestCase
     {
         $plain = $this->operation('create_followup_ticket', 'completed', [
             'remote_id' => '99003',
-            'payload' => ['note_body' => 'link note'],
+            'payload' => ['note_body' => 'link note', 'link_note_added' => true],
         ]);
         $failed = $this->operation('change_due_date', 'failed');
         Http::fake(['*' => Http::response(['id' => 1], 201)]);

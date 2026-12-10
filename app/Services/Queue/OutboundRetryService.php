@@ -26,22 +26,48 @@ class OutboundRetryService
     ) {}
 
     /**
-     * Add a note again on a ticket whose operation finished without it: the
-     * follow-up link note, or the Due Date audit note (remote_id is the ticket
-     * that gets the note). Sent once: the marker is cleared on success, and a
-     * lock keeps two clicks from adding the note twice.
+     * The ticket that still lacks the note of a finished or failed operation, or
+     * null when nothing is missing: the follow-up link note goes to the new
+     * ticket, the Due Date and Group audit notes to the ticket itself. The
+     * operation did its main work (ticket created / Due Date or Group updated)
+     * but never added the note,
+     * e.g. because the retry window ran out.
      */
-    public function retryFollowupNote(string $operationId): FreshdeskOutboundOperation
+    public static function pendingNoteTicketId(FreshdeskOutboundOperation $operation): ?int
+    {
+        $payload = $operation->payload ?? [];
+        if (empty($payload['note_body']) || ! in_array($operation->state, ['completed', 'failed'], true)) {
+            return null;
+        }
+
+        $markedMissing = ! empty($payload['link_note_error']);
+        if ($operation->operation_type === 'create_followup_ticket') {
+            $missing = $markedMissing || empty($payload['link_note_added']);
+            $ticketId = (int) $operation->remote_id;
+        } elseif ($operation->operation_type === 'change_due_date') {
+            $missing = $markedMissing || (! empty($payload['due_applied']) && empty($payload['note_added']));
+            $ticketId = (int) $operation->ticket_id;
+        } elseif ($operation->operation_type === 'change_group') {
+            // The note is only stored once the Group is right.
+            $missing = $markedMissing || empty($payload['note_added']);
+            $ticketId = (int) $operation->ticket_id;
+        } else {
+            return null;
+        }
+
+        return $missing && $ticketId > 0 ? $ticketId : null;
+    }
+
+    /**
+     * Add a note again on the ticket that lacks it (see pendingNoteTicketId).
+     * Sent once: the marker is set on success, and a lock keeps two clicks from
+     * adding the note twice. Returns the ticket that got the note.
+     */
+    public function retryFollowupNote(string $operationId): int
     {
         $operation = FreshdeskOutboundOperation::query()->find($operationId);
-        $payload = $operation?->payload ?? [];
-        if (! $operation
-            || ! in_array($operation->operation_type, ['create_followup_ticket', 'change_due_date'], true)
-            || $operation->state !== 'completed'
-            || empty($payload['link_note_error'])
-            || empty($payload['note_body'])
-            || (int) $operation->remote_id <= 0) {
-            throw new InvalidArgumentException('Chỉ thêm lại được ghi chú của lệnh đã hoàn tất nhưng còn thiếu ghi chú.');
+        if (! $operation || self::pendingNoteTicketId($operation) === null) {
+            throw new InvalidArgumentException('Lệnh này không còn thiếu ghi chú để thêm lại.');
         }
 
         $lock = Cache::lock("followup-note:{$operationId}", 60);
@@ -52,12 +78,13 @@ class OutboundRetryService
         try {
             // Re-read under the lock: a click that ran just before may have finished.
             $current = FreshdeskOutboundOperation::query()->findOrFail($operationId);
-            if (empty($current->payload['link_note_error'])) {
+            $ticketId = self::pendingNoteTicketId($current);
+            if ($ticketId === null) {
                 throw new InvalidArgumentException('Ghi chú đã được thêm.');
             }
 
             try {
-                $added = $this->freshdesk->addTicketNote((int) $current->remote_id, (string) $payload['note_body'], true);
+                $added = $this->freshdesk->addTicketNote($ticketId, (string) $current->payload['note_body'], true);
             } catch (FreshdeskApiRateLimitExceededException) {
                 throw new InvalidArgumentException('Freshdesk đang giới hạn tốc độ, thử lại sau ít phút.');
             }
@@ -65,11 +92,15 @@ class OutboundRetryService
                 throw new InvalidArgumentException('Freshdesk vẫn từ chối thêm ghi chú, xem Nhật ký lỗi hệ thống.');
             }
 
-            $remaining = $current->payload;
-            unset($remaining['link_note_error']);
-            $current->update(['payload' => $remaining, 'last_error' => null]);
+            $payload = $current->payload;
+            unset($payload['link_note_error']);
+            $payload[$current->operation_type === 'create_followup_ticket' ? 'link_note_added' : 'note_added'] = true;
+            $current->update([
+                'payload' => $payload,
+                'last_error' => $current->state === 'completed' ? null : $current->last_error,
+            ]);
 
-            return $current;
+            return $ticketId;
         } finally {
             $lock->release();
         }

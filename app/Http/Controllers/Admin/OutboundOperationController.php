@@ -255,7 +255,7 @@ Request $request, string $operationId): RedirectResponse|JsonResponse
     public function retryFollowupNote(Request $request, string $operationId): RedirectResponse
     {
         try {
-            $operation = $this->retry->retryFollowupNote($operationId);
+            $noteTicketId = $this->retry->retryFollowupNote($operationId);
         } catch (InvalidArgumentException $exception) {
             return back()->with('error', $exception->getMessage());
         }
@@ -264,12 +264,12 @@ Request $request, string $operationId): RedirectResponse|JsonResponse
             $request,
             'outbound.retry_followup_note',
             'ticket',
-            (int) $operation->ticket_id,
+            (int) FreshdeskOutboundOperation::query()->whereKey($operationId)->value('ticket_id'),
             ['operation_id' => $operationId],
-            ['new_ticket_id' => $operation->remote_id]
+            ['new_ticket_id' => $noteTicketId]
         );
 
-        return back()->with('success', "Đã thêm lại ghi chú vào ticket {$operation->remote_id}.");
+        return back()->with('success', "Đã thêm lại ghi chú vào ticket {$noteTicketId}.");
     }
 
     public function retryOperation(Request $request, string $operationId): RedirectResponse|JsonResponse
