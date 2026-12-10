@@ -312,12 +312,12 @@
                                 <td class="px-3.5 py-3 font-semibold text-slate-900 whitespace-nowrap">{{ Str::limit($log->delivery_id, 16) }}</td>
                                 <td class="px-3.5 py-3 text-sky-700 font-bold whitespace-nowrap">{{ $log->event_code }}</td>
                                 <td class="px-3.5 py-3 whitespace-nowrap">
-                                    @if($log->status === 'SUCCESS')
+                                    @if(strtoupper($log->status) === 'SUCCESS')
                                         <span class="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded font-bold">SUCCESS</span>
-                                    @elseif($log->status === 'FAILED')
+                                    @elseif(strtoupper($log->status) === 'FAILED')
                                         <span class="bg-rose-50 text-rose-700 border border-rose-200 px-2 py-0.5 rounded font-bold">FAILED</span>
                                     @else
-                                        <span class="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded font-bold">{{ $log->status }}</span>
+                                        <span class="bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded font-bold">{{ strtoupper($log->status) }}</span>
                                     @endif
                                 </td>
                                 <td class="px-3.5 py-3 whitespace-nowrap font-medium">{{ $log->http_status ?? '--' }}</td>
