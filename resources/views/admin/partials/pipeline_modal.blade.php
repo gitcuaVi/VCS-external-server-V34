@@ -367,15 +367,7 @@
         if (action.confirm && !window.confirm(action.confirm)) {
             return;
         }
-        // Actions that take a free-text note ask for it here; Cancel aborts.
-        let fields = action.fields ? { ...action.fields } : null;
-        if (action.prompt) {
-            const note = window.prompt(action.prompt, '');
-            if (note === null) {
-                return;
-            }
-            fields = { ...(fields || {}), note: note.trim() };
-        }
+        const fields = action.fields ? { ...action.fields } : null;
         button.disabled = true;
         button.classList.add('opacity-60');
         try {

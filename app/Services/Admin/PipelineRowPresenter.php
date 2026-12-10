@@ -238,7 +238,6 @@ class PipelineRowPresenter
                 'icon' => 'fa-check',
                 'tone' => 'emerald',
                 'url' => route('admin.outbound.ack', $operation->operation_id),
-                'prompt' => 'Ghi chú cho dòng này (không bắt buộc):',
             ];
         }
 

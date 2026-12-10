@@ -59,7 +59,7 @@
                         class="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
                         <i class="fa-solid fa-play mr-1"></i> Chạy lại
                     </button>
-                    <button type="button" data-bulk="ack" data-prompt="Ghi chú cho các dòng này (không bắt buộc):"
+                    <button type="button" data-bulk="ack"
                         class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition-colors">
                         <i class="fa-solid fa-check mr-1"></i> Đã xử lý
                     </button>
@@ -159,10 +159,8 @@
                                 <span class="text-[11px] text-slate-400" title="Ticket đã có lệnh cùng loại mới hơn">Đã có lệnh mới hơn</span>
                             @endif
                             @if($op->state === 'failed' && ! $op->acknowledged_at)
-                                <form method="POST" action="{{ route('admin.outbound.ack', $op->operation_id) }}"
-                                    onsubmit="const note = window.prompt('Ghi chú cho dòng này (không bắt buộc):', ''); if (note === null) return false; this.note.value = note.trim(); return true;">
+                                <form method="POST" action="{{ route('admin.outbound.ack', $op->operation_id) }}">
                                     @csrf
-                                    <input type="hidden" name="note" value="">
                                     <button type="submit" class="bg-white hover:bg-emerald-50 text-emerald-700 font-semibold px-3 py-1.5 rounded-lg border border-emerald-200 transition-colors">
                                         <i class="fa-solid fa-check mr-1"></i> Đã xử lý
                                     </button>
@@ -251,12 +249,6 @@
                 }
                 if (button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
 
-                let note = '';
-                if (button.dataset.prompt) {
-                    note = window.prompt(button.dataset.prompt, '');
-                    if (note === null) return;
-                }
-
                 const form = document.getElementById('bulk-form');
                 form.querySelectorAll('input:not([name="_token"])').forEach(input => input.remove());
                 const add = (name, value) => {
@@ -267,7 +259,6 @@
                     form.appendChild(input);
                 };
                 add('action', button.dataset.bulk);
-                add('note', note.trim());
                 ids.forEach(id => add('ids[]', id));
                 form.submit();
             });
