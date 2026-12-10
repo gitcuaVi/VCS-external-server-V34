@@ -26,21 +26,22 @@ class OutboundRetryService
     ) {}
 
     /**
-     * Add the follow-up link note again on a follow-up ticket that was created
-     * without it. Sent once: the marker is cleared on success, and a lock keeps
-     * two clicks from adding the note twice.
+     * Add a note again on a ticket whose operation finished without it: the
+     * follow-up link note, or the Due Date audit note (remote_id is the ticket
+     * that gets the note). Sent once: the marker is cleared on success, and a
+     * lock keeps two clicks from adding the note twice.
      */
     public function retryFollowupNote(string $operationId): FreshdeskOutboundOperation
     {
         $operation = FreshdeskOutboundOperation::query()->find($operationId);
         $payload = $operation?->payload ?? [];
         if (! $operation
-            || $operation->operation_type !== 'create_followup_ticket'
+            || ! in_array($operation->operation_type, ['create_followup_ticket', 'change_due_date'], true)
             || $operation->state !== 'completed'
             || empty($payload['link_note_error'])
             || empty($payload['note_body'])
             || (int) $operation->remote_id <= 0) {
-            throw new InvalidArgumentException('Chỉ thêm lại được ghi chú của follow-up đã tạo nhưng còn thiếu ghi chú.');
+            throw new InvalidArgumentException('Chỉ thêm lại được ghi chú của lệnh đã hoàn tất nhưng còn thiếu ghi chú.');
         }
 
         $lock = Cache::lock("followup-note:{$operationId}", 60);

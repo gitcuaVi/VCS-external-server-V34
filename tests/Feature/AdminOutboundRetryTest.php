@@ -155,7 +155,7 @@ class AdminOutboundRetryTest extends TestCase
 
         $page->assertSee('Thêm lại ghi chú');
         $page->assertSee(route('admin.outbound.followup_note', $op->operation_id), false);
-        $this->assertSame(1, substr_count($page->getContent(), 'Thêm lại ghi chú liên kết vào ticket'));
+        $this->assertSame(1, substr_count($page->getContent(), 'Thêm lại ghi chú vào ticket'));
     }
 
     public function test_missing_followup_note_is_added_once_and_the_marker_cleared(): void
@@ -181,6 +181,25 @@ class AdminOutboundRetryTest extends TestCase
             ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
             ->assertSessionHas('error');
         Http::assertSentCount(1);
+    }
+
+    public function test_missing_due_date_note_is_added_to_the_ticket_itself(): void
+    {
+        config(['freshdesk.domain' => 'qa.freshdesk.test', 'freshdesk.api_key' => 'qa-key']);
+        $op = $this->operation('change_due_date', 'completed', [
+            'remote_id' => '99010',
+            'last_error' => 'x',
+            'payload' => ['note_body' => 'due note', 'link_note_error' => 'x'],
+        ]);
+        Http::fake(['*' => Http::response(['id' => 1], 201)]);
+
+        $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->post("/admin/outbound-operations/{$op->operation_id}/followup-note")
+            ->assertSessionHas('success');
+
+        $this->assertArrayNotHasKey('link_note_error', $op->fresh()->payload);
+        Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/tickets/99010/notes')
+            && $request['body'] === 'due note');
     }
 
     public function test_failed_note_retry_keeps_the_marker(): void

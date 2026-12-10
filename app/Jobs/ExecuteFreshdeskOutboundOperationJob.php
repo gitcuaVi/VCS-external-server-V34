@@ -557,12 +557,9 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             $noteLines[] = '- Người thực hiện: '.$operation->payload['agent_name'];
         }
 
+        $noteBody = implode("\n", $noteLines);
         try {
-            $noteAdded = $freshdesk->addTicketNote(
-                $operation->ticket_id,
-                implode("\n", $noteLines),
-                true
-            );
+            $noteAdded = $freshdesk->addTicketNote($operation->ticket_id, $noteBody, true);
         } catch (FreshdeskApiRateLimitExceededException $exception) {
             $noteAdded = false;
             Log::info('Freshdesk Due Date audit note skipped because the API limit is full', [
@@ -576,6 +573,12 @@ class ExecuteFreshdeskOutboundOperationJob implements ShouldQueue
             Log::warning('Freshdesk Due Date updated but audit note could not be added', [
                 'operation_id' => $operation->operation_id,
                 'ticket_id' => $operation->ticket_id,
+            ]);
+            // The Due Date itself is already updated, so the operation still completes.
+            // Shown on the Freshdesk sync page, where an operator can add the note again.
+            $this->savePayloadFlags($operation, [
+                'note_body' => $noteBody,
+                'link_note_error' => "Ticket {$operation->ticket_id} đã đổi Due Date nhưng chưa thêm được ghi chú.",
             ]);
         }
 

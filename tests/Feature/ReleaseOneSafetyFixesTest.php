@@ -223,6 +223,57 @@ class ReleaseOneSafetyFixesTest extends TestCase
         Http::assertSentCount(3);
     }
 
+    public function test_failed_due_date_note_keeps_the_operation_completed_and_marks_the_missing_note(): void
+    {
+        config(['freshdesk.domain' => 'freshdesk.test', 'freshdesk.api_key' => 'test-key']);
+        Ticket::create([
+            'ticket_id' => 18325,
+            'status' => 'Open',
+            'priority' => 'High',
+            'fd_created_at' => '2026-07-30T08:00:00Z',
+        ]);
+        $operationId = (string) Str::uuid();
+        $leaseToken = (string) Str::uuid();
+        FreshdeskOutboundOperation::create([
+            'operation_id' => $operationId,
+            'idempotency_key' => 'change-due-date:note-fails',
+            'ticket_id' => 18325,
+            'operation_type' => 'change_due_date',
+            'coalesce_key' => 'change_due_date',
+            'generation' => 0,
+            'sync_epoch' => 0,
+            'operation_version' => 1,
+            'payload' => ['new_due_date' => '2026-08-05T08:00:00+00:00', 'reason' => 'QA'],
+            'state' => 'dispatched',
+            'lease_token' => $leaseToken,
+            'available_at' => now(),
+        ]);
+        Http::fake(function ($request) {
+            if ($request->method() === 'GET') {
+                return Http::response([
+                    'id' => 18325,
+                    'tags' => [],
+                    'custom_fields' => ['cf_number_of_due_date_changes_1' => 0, 'cf_processing_mode_1' => 'priority-driven'],
+                ]);
+            }
+
+            return str_ends_with($request->url(), '/notes')
+                ? Http::response(['message' => 'server error'], 500)
+                : Http::response(['success' => true], 200);
+        });
+
+        (new ExecuteFreshdeskOutboundOperationJob($operationId, $leaseToken, 0, 0, 1))->handle(
+            $this->mock(AppTimerSyncService::class),
+            app(FreshdeskApiService::class)
+        );
+
+        $operation = FreshdeskOutboundOperation::query()->findOrFail($operationId);
+        $this->assertSame('completed', $operation->state);
+        $this->assertNotEmpty($operation->payload['link_note_error']);
+        $this->assertStringContainsString('Thay đổi Due Date lần 1', $operation->payload['note_body']);
+        $this->assertSame('18325', (string) $operation->remote_id);
+    }
+
     public function test_due_date_webhook_preserves_incoming_due_driven_mode(): void
     {
         $ticket = Ticket::create([

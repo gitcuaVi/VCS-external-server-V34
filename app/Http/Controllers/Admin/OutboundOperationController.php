@@ -269,7 +269,7 @@ Request $request, string $operationId): RedirectResponse|JsonResponse
             ['new_ticket_id' => $operation->remote_id]
         );
 
-        return back()->with('success', "Đã thêm lại ghi chú liên kết vào ticket {$operation->remote_id}.");
+        return back()->with('success', "Đã thêm lại ghi chú vào ticket {$operation->remote_id}.");
     }
 
     public function retryOperation(Request $request, string $operationId): RedirectResponse|JsonResponse
