@@ -157,7 +157,7 @@ class DueDateChangedHandler
             $ttrMetric->processing_mode
         );
         $appDueDateOperation = $incomingProcessingMode === 'due-driven'
-            ? $this->findAppDueDateOperation($ticketId, $newDue)
+            ? $this->findAppDueDateOperation($ticketId, $newDue, $eventAt)
             : null;
         $isAppDueDateChange = $appDueDateOperation !== null;
         $nextProcessingMode = $previousProcessingMode === 'due-driven' || $isAppDueDateChange
@@ -240,7 +240,8 @@ class DueDateChangedHandler
             $ttrMetric->processing_mode,
             $calculationPolicy,
             $ttrMetric,
-            $rtMetric
+            $rtMetric,
+            $appDueDateOperation
         );
 
         $this->appendDueDateTimeline($ticket, $event, $newDue, $rtMetric);
@@ -342,25 +343,44 @@ class DueDateChangedHandler
         }
     }
 
-    private function findAppDueDateOperation(int $ticketId, Carbon $newDue): ?FreshdeskOutboundOperation
-    {
-        return FreshdeskOutboundOperation::query()
+    private function findAppDueDateOperation(
+        int $ticketId,
+        Carbon $newDue,
+        ?Carbon $eventAt = null
+    ): ?FreshdeskOutboundOperation {
+        $matchesDueDate = static function (FreshdeskOutboundOperation $operation) use ($newDue): bool {
+            $operationDue = $operation->payload['new_due_date'] ?? null;
+            if (! is_string($operationDue) || trim($operationDue) === '') {
+                return false;
+            }
+
+            try {
+                return Carbon::parse($operationDue)->utc()->equalTo($newDue->copy()->utc());
+            } catch (\Throwable) {
+                return false;
+            }
+        };
+
+        $baseQuery = FreshdeskOutboundOperation::query()
             ->where('ticket_id', $ticketId)
-            ->where('operation_type', 'change_due_date')
+            ->where('operation_type', 'change_due_date');
+
+        if ($eventAt !== null) {
+            $nearEvent = (clone $baseQuery)
+                ->where('created_at', '<=', $eventAt->copy()->addMinutes(10))
+                ->latest('created_at')
+                ->cursor()
+                ->first($matchesDueDate);
+
+            if ($nearEvent !== null) {
+                return $nearEvent;
+            }
+        }
+
+        return $baseQuery
             ->latest('created_at')
             ->cursor()
-            ->first(function (FreshdeskOutboundOperation $operation) use ($newDue): bool {
-                $operationDue = $operation->payload['new_due_date'] ?? null;
-                if (! is_string($operationDue) || trim($operationDue) === '') {
-                    return false;
-                }
-
-                try {
-                    return Carbon::parse($operationDue)->utc()->equalTo($newDue->copy()->utc());
-                } catch (\Throwable) {
-                    return false;
-                }
-            });
+            ->first($matchesDueDate);
     }
 
     private function resolveProcessingModeBeforeEvent(
@@ -406,7 +426,8 @@ class DueDateChangedHandler
         string $processingMode,
         ?SlaPolicy $calculationPolicy = null,
         ?TicketTtrMetric $ttrMetric = null,
-        ?TicketFirstResponseMetric $rtMetric = null
+        ?TicketFirstResponseMetric $rtMetric = null,
+        ?FreshdeskOutboundOperation $appDueDateOperation = null
     ): void {
         $policy = $calculationPolicy
             ?? SlaPolicy::getPolicy((string) $ticket->ticket_type, (string) $ticket->priority);
@@ -455,28 +476,19 @@ class DueDateChangedHandler
             'result_reason' => $isRtCompleted ? 'first_response_already_completed' : null,
         ]);
 
-        $agentId = (int) ($event->event_data['conversation_data']['actor_id'] ?? 0);
-        $agentName = (string) ($event->event_data['conversation_data']['actor_name'] ?? '');
+        $matchedOperation = $appDueDateOperation
+            ?? $this->findAppDueDateOperation($ticket->ticket_id, $newDue, $eventAt);
 
-        if ($agentName === '' || $agentName === 'System') {
-            $recentOp = FreshdeskOutboundOperation::query()
-                ->where('ticket_id', $ticket->ticket_id)
-                ->where('operation_type', 'change_due_date')
-                ->where('created_at', '<=', $eventAt->copy()->addMinutes(10))
-                ->latest('created_at')
-                ->first()
-                ?? FreshdeskOutboundOperation::query()
-                    ->where('ticket_id', $ticket->ticket_id)
-                    ->where('operation_type', 'change_due_date')
-                    ->latest('created_at')
-                    ->first();
-
-            if ($recentOp && ! empty($recentOp->payload['agent_name'])) {
-                $agentName = (string) $recentOp->payload['agent_name'];
-                if ($agentId === 0 && ! empty($recentOp->payload['agent_id'])) {
-                    $agentId = (int) $recentOp->payload['agent_id'];
-                }
-            }
+        if ($matchedOperation !== null) {
+            // App Timer updates Freshdesk using the shared server API key, so the
+            // webhook actor is the API key owner, not the agent who submitted the change.
+            $agentName = trim((string) ($matchedOperation->payload['agent_name'] ?? ''));
+            $agentId = ! empty($matchedOperation->payload['agent_id'])
+                ? (int) $matchedOperation->payload['agent_id']
+                : 0;
+        } else {
+            $agentId = (int) ($event->event_data['conversation_data']['actor_id'] ?? 0);
+            $agentName = trim((string) ($event->event_data['conversation_data']['actor_name'] ?? ''));
         }
 
         if ($agentName === '') {
