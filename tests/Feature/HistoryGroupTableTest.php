@@ -78,7 +78,8 @@ class HistoryGroupTableTest extends TestCase
         for ($i = 1; $i < count($rows); $i++) {
             $this->assertSame($rows[$i - 1]['to_time'], $rows[$i]['from_time']);
         }
-        $this->assertSame('19:17 01/12/2026', $rows[7]['to_time']);
+        // The last row is the open period: no end time yet.
+        $this->assertSame('---', $rows[7]['to_time']);
     }
 
     public function test_time_type_follows_the_brd_run_pause_end_status_classes(): void
