@@ -30,9 +30,11 @@ class TicketActionController extends Controller
             'ticket_id' => 'required|integer|min:1',
             'new_due_date' => 'required|date',
             'processing_phase' => 'nullable|string|max:255',
-            'reason' => 'nullable|string|max:1000',
+            'reason' => 'nullable|string|max:255',
             'agent_name' => 'nullable|string|max:255',
             'agent_id' => 'nullable|integer',
+        ], [
+            'reason.max' => 'Lý do không được vượt quá 255 ký tự.',
         ]);
 
         if ($validator->fails()) {
