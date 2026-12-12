@@ -76,7 +76,7 @@ class HistoryGroupTableTest extends TestCase
         $this->assertSame('1h 1m 37s', $rows[0]['duration']);
         $this->assertSame('3m 37s', $rows[5]['duration']);
         foreach ($rows as $i => $row) {
-            if ($row['time_type'] === 'Run Status' && isset($rows[$i + 1])) {
+            if ($row['time_type'] === 'Active Status' && isset($rows[$i + 1])) {
                 $this->assertSame($rows[$i + 1]['from_time'], $row['to_time']);
             }
         }
@@ -124,7 +124,7 @@ class HistoryGroupTableTest extends TestCase
         $rows = $this->replayTicket20177();
 
         $this->assertSame(
-            ['Run Status', 'Run Status', 'Run Status', 'End Status', 'End Status', 'Run Status', 'End Status', 'Run Status'],
+            ['Active Status', 'Active Status', 'Active Status', 'End Status', 'End Status', 'Active Status', 'End Status', 'Active Status'],
             array_column($rows, 'time_type')
         );
     }
@@ -140,7 +140,7 @@ class HistoryGroupTableTest extends TestCase
 
         $rows = $this->groupRows();
 
-        $this->assertSame(['Run Status', 'Pause Status', 'Pause Status'], array_column($rows, 'time_type'));
+        $this->assertSame(['Active Status', 'Pause Status', 'Pause Status'], array_column($rows, 'time_type'));
         $this->assertSame(['Open', 'Pending', 'Waiting For Customer'], array_column($rows, 'status'));
     }
 

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
 
 class HistoryService
 {
-    private const RUN_TIME_TYPE = 'Run Status';
+    private const RUN_TIME_TYPE = 'Active Status';
 
     private ?TimerService $timerService;
 
@@ -167,7 +167,7 @@ class HistoryService
     {
         if ($this->timerService) {
             return match (true) {
-                $this->timerService->isRunStatus($fullStatus) => 'Run Status',
+                $this->timerService->isRunStatus($fullStatus) => 'Active Status',
                 $this->timerService->isPauseStatus($fullStatus) => 'Pause Status',
                 $this->timerService->isEndStatus($fullStatus) => 'End Status',
                 default => '---',
@@ -175,7 +175,7 @@ class HistoryService
         }
 
         return match (true) {
-            in_array($fullStatus, config('freshdesk.run_statuses', []), true) => 'Run Status',
+            in_array($fullStatus, config('freshdesk.run_statuses', []), true) => 'Active Status',
             in_array($fullStatus, config('freshdesk.pause_statuses', []), true) => 'Pause Status',
             in_array($fullStatus, config('freshdesk.end_statuses', []), true) => 'End Status',
             default => '---',
