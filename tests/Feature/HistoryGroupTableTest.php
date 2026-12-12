@@ -66,7 +66,7 @@ class HistoryGroupTableTest extends TestCase
             [$rows[2]['from_time'], $rows[2]['event'], $rows[2]['active_group'], $rows[2]['from_to']]);
     }
 
-    public function test_rows_cover_the_timeline_without_gaps_and_keep_durations(): void
+    public function test_run_rows_end_at_the_next_change_and_keep_durations(): void
     {
         $rows = $this->replayTicket20177();
 
@@ -75,11 +75,48 @@ class HistoryGroupTableTest extends TestCase
         $this->assertSame('Unassigned -> '.self::L1, $rows[0]['from_to']);
         $this->assertSame('1h 1m 37s', $rows[0]['duration']);
         $this->assertSame('3m 37s', $rows[5]['duration']);
-        for ($i = 1; $i < count($rows); $i++) {
-            $this->assertSame($rows[$i - 1]['to_time'], $rows[$i]['from_time']);
+        foreach ($rows as $i => $row) {
+            if ($row['time_type'] === 'Run Status' && isset($rows[$i + 1])) {
+                $this->assertSame($rows[$i + 1]['from_time'], $row['to_time']);
+            }
         }
-        // The last row is the open period: no end time yet.
-        $this->assertSame('---', $rows[7]['to_time']);
+    }
+
+    public function test_pause_and_end_rows_have_no_end_time_and_zero_duration(): void
+    {
+        $rows = $this->replayTicket20177();
+
+        foreach ([3, 4, 6] as $i) {
+            $this->assertSame('---', $rows[$i]['to_time']);
+            $this->assertSame('0s', $rows[$i]['duration']);
+        }
+    }
+
+    public function test_open_run_row_runs_until_now_and_open_pause_row_stays_zero(): void
+    {
+        $rows = $this->replayTicket20177();
+        $this->assertSame('19:17 01/12/2026', $rows[7]['to_time']);
+
+        $this->log('s', 'Wfc', '2026-12-01T12:00:00Z');
+        $paused = $this->groupRows();
+        $this->assertSame('---', end($paused)['to_time']);
+        $this->assertSame('0s', end($paused)['duration']);
+    }
+
+    public function test_group_change_while_paused_keeps_pause_status_with_no_end_time(): void
+    {
+        $this->log('c', '1', '2026-12-01T01:00:00Z');
+        $this->log('g', self::L1, '2026-12-01T01:00:00Z');
+        $this->log('s', 'O', '2026-12-01T01:00:00Z');
+        $this->log('s', 'Wfc', '2026-12-01T03:00:00Z');
+        $this->log('g', self::L3, '2026-12-01T05:00:00Z');
+        Carbon::setTestNow('2026-12-01T06:00:00Z');
+
+        $rows = $this->groupRows();
+
+        $this->assertSame(['Update Group', 'Pause Status', 'Waiting For Customer', '---', '0s'],
+            [$rows[2]['event'], $rows[2]['time_type'], $rows[2]['status'], $rows[2]['to_time'], $rows[2]['duration']]);
+        $this->assertSame(self::L3, $rows[2]['active_group']);
     }
 
     public function test_time_type_follows_the_brd_run_pause_end_status_classes(): void

@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Log;
 
 class HistoryService
 {
+    private const RUN_TIME_TYPE = 'Run Status';
+
     private ?TimerService $timerService;
 
     public function __construct(?TimerService $timerService = null)
@@ -119,7 +121,7 @@ class HistoryService
         }
 
         if ($period) {
-            $table[] = $this->groupRow($period, now(), true);
+            $table[] = $this->groupRow($period, now());
         }
 
         return $table;
@@ -128,7 +130,7 @@ class HistoryService
     /**
      * @param  array{started_at: Carbon, from_group: ?string, group: ?string, status: string}  $period
      */
-    private function groupRow(array $period, Carbon $endedAt, bool $isOngoing = false): array
+    private function groupRow(array $period, Carbon $endedAt): array
     {
         $fromName = $period['from_group'] ? $this->resolveGroupName($period['from_group']) : 'Unassigned';
         $toName = $period['group'] ? $this->resolveGroupName($period['group']) : 'Unassigned';
@@ -141,17 +143,22 @@ class HistoryService
         }
 
         $fullStatus = $this->getFullStatus($period['status']);
+        $timeType = $this->statusTimeType($fullStatus);
+
+        // Pause and End rows never count as Group time: no end time, zero duration.
+        // A Run row ends at the next change; the open one ends at "now" (the moment the history is viewed).
+        $isRunRow = $timeType === self::RUN_TIME_TYPE;
+        $duration = $isRunRow ? max(0, $endedAt->timestamp - $period['started_at']->timestamp) : 0;
 
         return [
             'from_time' => $period['started_at']->copy()->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
-            // The open period has no end yet; its duration still counts up to now.
-            'to_time' => $isOngoing ? '---' : $endedAt->copy()->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y'),
-            'duration' => $this->formatDuration(max(0, $endedAt->timestamp - $period['started_at']->timestamp)),
+            'to_time' => $isRunRow ? $endedAt->copy()->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y') : '---',
+            'duration' => $this->formatDuration($duration),
             'event' => $event,
             'active_group' => $toName,
             'from_to' => "{$fromName} -> {$toName}",
             'status' => $fullStatus,
-            'time_type' => $this->statusTimeType($fullStatus),
+            'time_type' => $timeType,
         ];
     }
 
