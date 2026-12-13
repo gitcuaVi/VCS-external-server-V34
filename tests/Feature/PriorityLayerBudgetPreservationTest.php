@@ -365,11 +365,12 @@ class PriorityLayerBudgetPreservationTest extends TestCase
             ->value('used_seconds');
         $this->assertSame(7200, $l1Used);
 
-        // Moving to UC-3 (no Extra Time) must hide the Extra Time tooltip.
+        // Moving to UC-3 (no Extra Time) must hide both TTR and RT Extra Time tooltips.
         $compact = app(AppTimerSyncService::class)->generateCompactJson(
             Ticket::where('ticket_id', $ticketId)->firstOrFail()
         );
         $this->assertNull($compact['et']['et']);
+        $this->assertNull($compact['et']['ret']);
     }
 
     public function test_extra_time_tooltip_persists_across_closed_and_manual_reopen_until_next_stage(): void
@@ -389,20 +390,21 @@ class PriorityLayerBudgetPreservationTest extends TestCase
         ]);
         $sla->handleTicketCreated($ticketId, $createdEvent->getTicketData(), $createdEvent);
 
+        // 10 minutes later: both TTR (14400s) and RT (450s) are granted Extra Time.
         $upgradeEvent = $this->createEvent(
             $ticketId,
             TicketEvent::EVENT_PRIORITY_CHANGED,
-            '2026-12-12T10:00:00Z',
+            '2026-12-12T09:10:00Z',
             ['id' => $ticketId, 'status' => 'Processing', 'priority' => 'Urgent'],
             [['field' => 'priority', 'old_value' => 'High', 'new_value' => 'Urgent']]
         );
         $sla->handlePriorityChanged($ticketId, $upgradeEvent->getTicketData(), $upgradeEvent->getFieldChanges(), $upgradeEvent);
 
-        // Close the ticket: tooltip must remain available on the last Extra Time stage.
+        // Close the ticket without agent reply: both TTR and RT Extra Time tooltips must persist.
         $closeEvent = $this->createEvent(
             $ticketId,
             TicketEvent::EVENT_STATUS_CHANGED,
-            '2026-12-12T11:00:00Z',
+            '2026-12-12T10:00:00Z',
             ['id' => $ticketId, 'status' => 'Closed', 'priority' => 'Urgent'],
             [['field' => 'status', 'old_value' => 'Processing', 'new_value' => 'Closed']]
         );
@@ -412,12 +414,15 @@ class PriorityLayerBudgetPreservationTest extends TestCase
             Ticket::where('ticket_id', $ticketId)->firstOrFail()
         );
         $this->assertSame(14400 * 1000, $compactAfterClose['et']['et']);
+        $this->assertSame(450 * 1000, $compactAfterClose['et']['ret']);
+        $this->assertSame(900 * 1000, $compactAfterClose['et']['rsg']);
+        $this->assertSame(600 * 1000, $compactAfterClose['et']['rpu']);
 
-        // Manually move Closed -> Processing: tooltip must stay visible.
+        // Manually move Closed -> Processing: both tooltips must stay visible.
         $reopenManualEvent = $this->createEvent(
             $ticketId,
             TicketEvent::EVENT_STATUS_CHANGED,
-            '2026-12-12T12:00:00Z',
+            '2026-12-12T11:00:00Z',
             ['id' => $ticketId, 'status' => 'Processing', 'priority' => 'Urgent'],
             [['field' => 'status', 'old_value' => 'Closed', 'new_value' => 'Processing']]
         );
@@ -427,6 +432,7 @@ class PriorityLayerBudgetPreservationTest extends TestCase
             Ticket::where('ticket_id', $ticketId)->firstOrFail()
         );
         $this->assertSame(14400 * 1000, $compactAfterManualReopen['et']['et']);
-        $this->assertSame('2026-12-12T15:00:00Z', $compactAfterManualReopen['et']['dn']);
+        $this->assertSame(450 * 1000, $compactAfterManualReopen['et']['ret']);
+        $this->assertSame('2026-12-12T14:10:00Z', $compactAfterManualReopen['et']['dn']);
     }
 }

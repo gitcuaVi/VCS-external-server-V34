@@ -137,9 +137,7 @@ class AppTimerSyncService
         }
 
         $rt = $stage->metrics->firstWhere('metric_type', 'rt');
-        $rtRunning = ! $rtMetric->hasFirstResponse()
-            && ! in_array($rtMetric->status, ['ended_replied', 'ended_closed_no_reply'], true);
-        if ($rt && $rtRunning && (int) $rt->extra_time_granted_seconds > 0) {
+        if ($rt && (int) $rt->extra_time_granted_seconds > 0) {
             $info['rsg'] = (int) $rt->sla_goal_seconds * 1000;
             $info['ret'] = (int) $rt->extra_time_granted_seconds * 1000;
             $info['rpu'] = (int) $rt->used_before_seconds * 1000;
