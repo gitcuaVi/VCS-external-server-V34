@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis;
+use Illuminate\Support\Str;
 use Throwable;
 
 class LogMonitorController extends Controller
@@ -23,6 +24,8 @@ class LogMonitorController extends Controller
 
     /** Newest files of one spool folder that the browser can page through. */
     private const SPOOL_BROWSE_LIMIT = 5000;
+
+    private const ROCKETCHAT_EXPORT_MAX_ROWS = 10000;
 
     public function dashboard(
         Request $request,
@@ -55,7 +58,11 @@ class LogMonitorController extends Controller
             try {
                 DB::connection()->getPdo();
             } catch (Throwable $e) {
-                $dbStatus = 'Error: '.$e->getMessage();
+                $dbStatus = 'Error: '.$this->reportUiError(
+                    'LogMonitorController: PostgreSQL connection failed on dashboard',
+                    $e,
+                    'Không thể kết nối cơ sở dữ liệu PostgreSQL.'
+                );
             }
         }
 
@@ -63,7 +70,11 @@ class LogMonitorController extends Controller
         try {
             Redis::connection('health')->ping();
         } catch (Throwable $e) {
-            $redisStatus = 'Error: '.$e->getMessage();
+            $redisStatus = 'Error: '.$this->reportUiError(
+                'LogMonitorController: Redis health ping failed on dashboard',
+                $e,
+                'Không thể kết nối dịch vụ Redis.'
+            );
         }
 
         // 2. RocketChat Delivery Status Stats (24h) - Only query if DB is connected
@@ -90,7 +101,11 @@ class LogMonitorController extends Controller
                     ->limit(10)
                     ->get();
             } catch (Throwable $e) {
-                $dbStatus = 'Error: '.$e->getMessage();
+                $dbStatus = 'Error: '.$this->reportUiError(
+                    'LogMonitorController: Failed to load dashboard metrics from PostgreSQL',
+                    $e,
+                    'Không thể tải dữ liệu thống kê từ cơ sở dữ liệu.'
+                );
             }
         }
 
@@ -157,7 +172,11 @@ class LogMonitorController extends Controller
                 ->distinct()
                 ->pluck('event_code');
         } catch (Throwable $e) {
-            $dbError = $e->getMessage();
+            $dbError = $this->reportUiError(
+                'LogMonitorController: Failed to query RocketChat audit logs',
+                $e,
+                'Không thể kết nối hoặc truy vấn cơ sở dữ liệu PostgreSQL.'
+            );
         }
 
         return view('admin.rocketchat_audit', compact('logs', 'eventCodes', 'dbError'));
@@ -184,7 +203,11 @@ class LogMonitorController extends Controller
 
             return back()->with('error', 'Thử gửi lại thất bại. Vui lòng kiểm tra lại dịch vụ Rocket.Chat.');
         } catch (Throwable $e) {
-            return back()->with('error', 'Có lỗi xảy ra khi thử gửi lại: '.$e->getMessage());
+            return back()->with('error', $this->reportUiError(
+                'LogMonitorController: Failed to retry RocketChat audit delivery',
+                $e,
+                'Có lỗi xảy ra khi thử gửi lại thông báo Rocket.Chat.'
+            ));
         }
     }
 
@@ -341,7 +364,6 @@ class LogMonitorController extends Controller
             $query->where('attempted_at', '<=', $this->displayDayBoundary((string) $request->input('date_to'), true));
         }
 
-        $logs = $query->orderBy('attempted_at', 'desc')->get();
         $fileName = 'rocketchat_audit_export_'.date('Ymd_His').'.csv';
 
         $headers = [
@@ -349,7 +371,7 @@ class LogMonitorController extends Controller
             'Content-Disposition' => "attachment; filename=\"{$fileName}\"",
         ];
 
-        $callback = function () use ($logs) {
+        $callback = function () use ($query) {
             $file = fopen('php://output', 'w');
             fwrite($file, "\xEF\xBB\xBF"); // UTF-8 BOM
 
@@ -364,22 +386,46 @@ class LogMonitorController extends Controller
                 'Thông Báo Lỗi',
             ]);
 
-            foreach ($logs as $log) {
+            foreach ($query->orderBy('attempted_at', 'desc')->limit(self::ROCKETCHAT_EXPORT_MAX_ROWS)->cursor() as $log) {
                 fputcsv($file, [
-                    $log->delivery_id,
-                    $log->event_code,
-                    $log->status,
-                    $log->http_status ?? '',
-                    $log->rocketchat_message_id ?? '',
-                    $log->attempt_count,
-                    $log->formatted_attempted_at,
-                    $log->error_details ?? '',
+                    $this->sanitizeCsvCell($log->delivery_id),
+                    $this->sanitizeCsvCell($log->event_code),
+                    $this->sanitizeCsvCell($log->status),
+                    $this->sanitizeCsvCell($log->http_status ?? ''),
+                    $this->sanitizeCsvCell($log->rocketchat_message_id ?? ''),
+                    $this->sanitizeCsvCell($log->attempt_count),
+                    $this->sanitizeCsvCell($log->formatted_attempted_at),
+                    $this->sanitizeCsvCell($log->error_details ?? ''),
                 ]);
             }
             fclose($file);
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    private function sanitizeCsvCell(mixed $value): string
+    {
+        $cell = (string) $value;
+
+        if ($cell !== '' && in_array($cell[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$cell;
+        }
+
+        return $cell;
+    }
+
+    private function reportUiError(string $logMessage, Throwable $exception, string $publicMessage): string
+    {
+        $traceId = Str::lower(Str::random(10));
+
+        Log::error($logMessage, [
+            'trace_id' => $traceId,
+            'exception' => $exception::class,
+            'error' => $exception->getMessage(),
+        ]);
+
+        return "{$publicMessage} (Mã tra cứu: {$traceId})";
     }
 
     public function getSpoolFiles(Request $request, DurableWebhookSpool $freshdeskSpool)

@@ -10,12 +10,14 @@
             <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Nhật ký gửi cảnh báo</h1>
             <p class="text-xs text-slate-500 mt-1">Theo dõi chi tiết lịch sử gửi tin nhắn cảnh báo sự cố sang kênh Rocket.Chat</p>
         </div>
+        @if(in_array(session('admin_role'), ['super_admin', 'sla_manager'], true))
         <div>
             <a href="{{ route('admin.rocketchat_audit.export', request()->query()) }}" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3.5 py-2 rounded-lg transition-colors flex items-center space-x-1.5 shadow-xs">
                 <i class="fa-solid fa-file-csv text-base"></i>
                 <span>Xuất CSV</span>
             </a>
         </div>
+        @endif
     </div>
 
     @if(isset($dbError) && $dbError)

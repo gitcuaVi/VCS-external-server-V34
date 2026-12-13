@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AdminUser;
+use App\Models\RocketChatDeliveryStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
@@ -108,6 +109,37 @@ class ApiAndAdminSecurityTest extends TestCase
         $viewer->get('/admin/system-logs/download?file=laravel.log')->assertForbidden();
         $viewer->get('/admin/spool-files/view?type=freshdesk&path=ready/x.json')->assertForbidden();
         $viewer->get('/admin/spool-files?type=freshdesk&folder=ready')->assertOk();
+    }
+
+    public function test_viewer_cannot_export_or_retry_rocketchat_audit(): void
+    {
+        $deliveryId = (string) Str::uuid();
+        $viewer = $this->asAdmin(AdminUser::ROLE_VIEWER);
+
+        $viewer->get('/admin/rocketchat-audit/export')->assertForbidden();
+        $viewer->post("/admin/rocketchat-audit/{$deliveryId}/retry")->assertForbidden();
+        $viewer->get('/admin/rocketchat-audit')->assertOk()->assertDontSee('/admin/rocketchat-audit/export');
+    }
+
+    public function test_rocketchat_audit_export_neutralizes_csv_formula_injection(): void
+    {
+        RocketChatDeliveryStatus::query()->create([
+            'delivery_id' => (string) Str::uuid(),
+            'event_code' => '+SUM(1,2)',
+            'status' => RocketChatDeliveryStatus::STATUS_FAILED,
+            'http_status' => 500,
+            'rocketchat_message_id' => '=CMD|\' /C calc\'!A0',
+            'attempt_count' => 1,
+            'attempted_at' => now(),
+        ]);
+
+        $response = $this->asAdmin(AdminUser::ROLE_SLA_MANAGER)
+            ->get('/admin/rocketchat-audit/export');
+
+        $response->assertOk();
+        $csv = $response->streamedContent();
+        $this->assertStringContainsString("'+SUM(1,2)", $csv);
+        $this->assertStringContainsString("'=CMD|", $csv);
     }
 
     public function test_manager_can_read_logs(): void

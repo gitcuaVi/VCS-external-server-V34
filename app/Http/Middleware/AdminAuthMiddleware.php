@@ -7,6 +7,8 @@ use App\Services\Admin\DashboardDatabaseConnection;
 use Closure;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use PDOException;
 use Symfony\Component\HttpFoundation\Response;
 use Throwable;
@@ -30,8 +32,18 @@ class AdminAuthMiddleware
                 $admin = AdminUser::query()->find($request->session()->get('admin_user_id'));
             } catch (Throwable $e) {
                 if ($this->isDatabaseConnectionError($e) && $this->canAccessDegradedDashboard($request)) {
+                    $traceId = Str::lower(Str::random(10));
+                    Log::error('AdminAuthMiddleware: PostgreSQL unavailable while rendering degraded dashboard', [
+                        'trace_id' => $traceId,
+                        'exception' => $e::class,
+                        'error' => $e->getMessage(),
+                    ]);
+
                     $request->attributes->set('admin_auth_degraded', true);
-                    $request->attributes->set('admin_database_error', $e->getMessage());
+                    $request->attributes->set(
+                        'admin_database_error',
+                        "Không thể kết nối cơ sở dữ liệu PostgreSQL. (Mã tra cứu: {$traceId})"
+                    );
 
                     return $next($request);
                 }
