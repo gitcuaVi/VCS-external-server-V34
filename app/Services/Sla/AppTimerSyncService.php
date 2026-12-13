@@ -103,8 +103,10 @@ class AppTimerSyncService
      * All durations are converted from seconds to milliseconds.
      */
     /**
-     * BRD VI 2.2.3: the tooltip shows only while the ticket is in a priority
-     * stage that granted extra time, and hides once that stage ends.
+     * BRD VI 2.2.3: the tooltip shows while the ticket's latest stage is a
+     * priority stage that granted extra time (including after Closed / manual
+     * Closed -> Processing), and hides once a newer stage without extra time
+     * replaces it (another Priority change, Change Due Date, or Reopen).
      */
     private function extraTimeInfo(
         Ticket $ticket,
@@ -114,12 +116,12 @@ class AppTimerSyncService
         $info = self::EMPTY_EXTRA_TIME_INFO;
 
         $stage = $ticket->slaStages
-            ->filter(fn ($stage): bool => $stage->trigger_type === 'priority_change'
-                && $stage->processing_mode === 'priority-driven'
-                && $stage->checkpoint_at === null)
             ->sortByDesc('sequence_number')
             ->first();
-        if (! $stage || $ttrMetric->processing_mode !== 'priority-driven') {
+        if (! $stage
+            || $ttrMetric->processing_mode !== 'priority-driven'
+            || $stage->trigger_type !== 'priority_change'
+            || $stage->processing_mode !== 'priority-driven') {
             return $info;
         }
 

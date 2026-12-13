@@ -341,10 +341,11 @@ class PriorityChangedHandler
     }
 
     /**
-     * A ticket becomes server-owned once a priority change actually granted it
-     * extra time (UC-1): its Due Date was pushed to Freshdesk, which then stops
-     * recalculating it. Until then Freshdesk keeps deciding the Due Date, as in
-     * Release 1. Stages stored by the Release 1 calculation never count.
+     * A ticket has a server-owned priority deadline in Release 2 once any
+     * priority_change stage has been evaluated by PriorityStageCalculator
+     * (UC-1..UC-4 or initial). Its SLA and Due Date live in the server DB and
+     * cf_timer_history without pushing due_by back to Freshdesk, so Freshdesk's
+     * own due_date_changed recalculations must not overwrite them.
      */
     public static function ticketHasServerOwnedDeadline(Ticket $ticket): bool
     {
@@ -353,8 +354,22 @@ class PriorityChangedHandler
         }
 
         return TicketSlaStageMetric::query()
-            ->where('extra_time_granted_seconds', '>', 0)
-            ->where('eligibility_status', PriorityStageCalculator::ELIGIBILITY_GRANTED)
+            ->where(function ($query): void {
+                $query->where(function ($granted): void {
+                    $granted->where('extra_time_granted_seconds', '>', 0)
+                        ->where('eligibility_status', PriorityStageCalculator::ELIGIBILITY_GRANTED);
+                })->orWhere(function ($scenario): void {
+                    foreach ([
+                        PriorityStageCalculator::SCENARIO_INITIAL,
+                        PriorityStageCalculator::SCENARIO_UPGRADE_PASS,
+                        PriorityStageCalculator::SCENARIO_UPGRADE_FAIL,
+                        PriorityStageCalculator::SCENARIO_DOWNGRADE_PASS,
+                        PriorityStageCalculator::SCENARIO_DOWNGRADE_FAIL,
+                    ] as $code) {
+                        $scenario->orWhere('result_reason', 'like', $code.':%');
+                    }
+                });
+            })
             ->whereHas('stage', fn ($query) => $query
                 ->where('ticket_id', $ticket->ticket_id)
                 ->where('trigger_type', 'priority_change')
@@ -439,18 +454,10 @@ class PriorityChangedHandler
             );
         }
 
-        // No extra time on a ticket Freshdesk still manages: Release 1 flow.
-        // Freshdesk recalculates due_by and the server follows its webhook.
-        if (! self::ticketHasServerOwnedDeadline($ticket)) {
-            Log::info('PriorityChangedHandler: no extra time, Freshdesk keeps the Due Date', [
-                'ticket_id' => $ticket->ticket_id,
-                'event_id' => $event->id,
-                'scenario' => $ttrResult['scenario'],
-            ]);
-
-            return;
-        }
-
+        // Apply the BR-PRI-03 SLA, Due Date and Layer budget decision locally in
+        // the server DB (and cf_timer_history via sync_sla). Freshdesk's native
+        // due_by is intentionally left untouched to avoid past-due API rejections
+        // and disrupting Freshdesk's native SLA behaviour.
         $ttr->total_seconds = $ttrResult['effective_sla'];
         $ttr->latest_due_date_ttr = $ttrResult['due_at'];
         $ttr->save();
@@ -475,8 +482,6 @@ class PriorityChangedHandler
                 $changedAt
             );
         }
-
-        $this->enqueuePriorityDuePush($ticket->ticket_id, 'priority_changed', "event-{$event->id}");
 
         Log::info('PriorityChangedHandler: server-owned priority SLA applied', [
             'ticket_id' => $ticket->ticket_id,

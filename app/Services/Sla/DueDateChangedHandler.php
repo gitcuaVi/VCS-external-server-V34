@@ -197,6 +197,8 @@ class DueDateChangedHandler
                 (string) $ticket->priority
             );
 
+            $preserveLayerBudgets = $this->shouldPreserveLayerBudgetsForPriorityReconciliation($ticket);
+
             $this->recalculateSlaOnDueDateChange(
                 $ticket,
                 $oldDue,
@@ -204,7 +206,8 @@ class DueDateChangedHandler
                 $eventAt,
                 $calculationPolicy,
                 $ttrMetric,
-                $rtMetric
+                $rtMetric,
+                $preserveLayerBudgets
             );
 
             if ($calculationPolicy) {
@@ -297,12 +300,6 @@ class DueDateChangedHandler
         if ($ticket->isDirty()) {
             $ticket->save();
         }
-
-        app(PriorityChangedHandler::class)->enqueuePriorityDuePush(
-            $ticket->ticket_id,
-            'freshdesk_recalculated_due',
-            "event-{$event->id}"
-        );
 
         Log::log($hasTicketTypeChange ? 'warning' : 'info', 'DueDateChangedHandler: kept server-owned priority Due Date', [
             'ticket_id' => $ticket->ticket_id,
@@ -523,7 +520,8 @@ class DueDateChangedHandler
         ?Carbon $eventAt = null,
         ?SlaPolicy $calculationPolicy = null,
         ?TicketTtrMetric $ttrMetric = null,
-        ?TicketFirstResponseMetric $rtMetric = null
+        ?TicketFirstResponseMetric $rtMetric = null,
+        bool $preserveLayerBudgets = false
     ): void {
         $ttrMetric ??= $ticket->getOrCreateTtrMetric();
         if (! $ticket->fd_created_at || ! $ttrMetric->latest_due_date_ttr) {
@@ -560,7 +558,9 @@ class DueDateChangedHandler
 
         $this->timerService->recalculateGroupMetrics(
             $ticket,
-            $this->fitAnchoredGroupBudgets($config, (int) $ttrMetric->total_seconds),
+            $preserveLayerBudgets
+                ? []
+                : $this->fitAnchoredGroupBudgets($config, (int) $ttrMetric->total_seconds),
             $eventAt
         );
 
@@ -738,6 +738,38 @@ class DueDateChangedHandler
         }
 
         return $budgets;
+    }
+
+    /**
+     * Release 2 (BR-PRI-03): keep existing Layer budgets when a priority change
+     * granted Extra Time (UC-1) or the previous stage already failed SLA
+     * (UC-2 / UC-4). Only UC-3 (downgrade after Pass) and initial adjustments
+     * reallocate Layer budgets to the new Priority policy.
+     */
+    private function shouldPreserveLayerBudgetsForPriorityReconciliation(Ticket $ticket): bool
+    {
+        if (! PriorityChangedHandler::serverOwnsPriorityDeadline()) {
+            return false;
+        }
+
+        $openPriorityStage = $ticket->slaStages()
+            ->whereNull('checkpoint_at')
+            ->where('trigger_type', 'priority_change')
+            ->where('processing_mode', 'priority-driven')
+            ->latest('sequence_number')
+            ->first();
+
+        if (! $openPriorityStage) {
+            return false;
+        }
+
+        $resultReason = (string) ($openPriorityStage->metrics()
+            ->where('metric_type', 'ttr')
+            ->value('result_reason') ?? '');
+
+        return str_starts_with($resultReason, PriorityStageCalculator::SCENARIO_UPGRADE_PASS.':')
+            || str_starts_with($resultReason, PriorityStageCalculator::SCENARIO_UPGRADE_FAIL.':')
+            || str_starts_with($resultReason, PriorityStageCalculator::SCENARIO_DOWNGRADE_FAIL.':');
     }
 
     private function customFieldByPrefix(array $customFields, array $prefixes): mixed

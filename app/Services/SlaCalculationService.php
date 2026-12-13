@@ -37,8 +37,6 @@ class SlaCalculationService
         app(StatusChangedHandler::class)->handle($ticketId, $ticketData, $changes, $event);
 
         $this->processSecondaryChanges($ticketId, $ticketData, $changes, $event, 'status');
-
-        $this->pushServerOwnedDueOnResume($ticketId, $changes, $event);
     }
 
     /**

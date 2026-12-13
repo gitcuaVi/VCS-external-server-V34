@@ -204,21 +204,19 @@ class TimerService
                 $timer->layer => max(0, (int) $timer->total_seconds),
             ]);
 
-        // BRD Rule 2.3: once Change Due Date switches the ticket to due-driven,
-        // status/group events may update usage but must not restore budgets from
-        // the current priority policy. Explicit overrides are reserved for the
-        // Change Due Date calculation itself (for example, its L4 extension).
-        // Release 2 (BR-PRI-03): once a ticket got extra time the server owns
-        // its deadline and a Priority change decides the Layer budgets itself
-        // (kept, or reset via overrides), so its stored budgets are kept too.
-        $preserveDueDrivenBudgets = $ttrMetric->processing_mode === 'due-driven'
-            || ($storedLayerBudgets->sum() > 0
-                && PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket));
-        $layerConfig = $preserveDueDrivenBudgets
+        // Preserve stored Layer budgets whenever the ticket already has them
+        // (or is due-driven). Status/Group events must never overwrite Layer
+        // budgets from tickets.priority (which may already reflect a newer
+        // webhook or a UC-1/UC-2/UC-4 priority change whose budgets must stay
+        // unchanged). Callers that reallocate Layer budgets (initial priority,
+        // UC-3 downgrade, Change Due Date) pass explicit overrides.
+        $preserveStoredBudgets = $ttrMetric->processing_mode === 'due-driven'
+            || $storedLayerBudgets->sum() > 0;
+        $layerConfig = $preserveStoredBudgets
             ? null
             : SlaPolicy::getPolicy((string) $ticket->ticket_type, (string) $ticket->priority);
 
-        if (! $preserveDueDrivenBudgets && ! $layerConfig) {
+        if (! $preserveStoredBudgets && ! $layerConfig) {
             return;
         }
 
@@ -229,7 +227,7 @@ class TimerService
 
             $budgetField = strtolower($timer->layer).'_seconds';
             $budget = $normalizedOverrides[$timer->layer]
-                ?? ($preserveDueDrivenBudgets
+                ?? ($preserveStoredBudgets
                     ? $storedLayerBudgets->get($timer->layer, max(0, (int) $timer->total_seconds))
                     : ($layerConfig->$budgetField ?? 0));
             $safeUsed = max(0, (int) ($timer->used_seconds ?? 0));
@@ -251,7 +249,7 @@ class TimerService
 
             $budgetField = strtolower($layer).'_seconds';
             $layerBudget = $normalizedOverrides[$layer]
-                ?? ($preserveDueDrivenBudgets
+                ?? ($preserveStoredBudgets
                     ? $storedLayerBudgets->get($layer, max(0, (int) $aggregateTimer->total_seconds))
                     : ($layerConfig ? $layerConfig->$budgetField : 0));
 
