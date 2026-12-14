@@ -378,23 +378,9 @@ class PriorityChangedHandler
     }
 
     /**
-     * Push the server Due Date to Freshdesk. The operation reads the latest DB
-     * value when it runs, so only the newest one per ticket is kept.
-     */
-    public function enqueuePriorityDuePush(int $ticketId, string $reason, string $sourceKey): void
-    {
-        app(FreshdeskOutboundService::class)->enqueueCommand(
-            $ticketId,
-            FreshdeskOutboundService::SYNC_PRIORITY_DUE,
-            "priority-due:{$ticketId}:{$sourceKey}",
-            ['reason' => $reason]
-        );
-    }
-
-    /**
      * BRD V.4 steps 2-5 for a priority-driven ticket: decide the scenario
      * (UC-1..UC-4) per metric, store the stage, apply SLA and Due Date to the
-     * live metrics, set Layer budgets and push the Due Date to Freshdesk.
+     * live metrics (synced via cf_timer_history.db/fb), and set Layer budgets.
      */
     private function applyServerOwnedPriorityChange(
         TicketSlaStage $stage,

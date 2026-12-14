@@ -289,7 +289,7 @@ class DueDateChangedHandler
 
         $customFields = $event->event_data['ticket_data']['custom_fields'] ?? [];
         $incomingMode = $this->customFieldByPrefix($customFields, ['cf_processing_mode', 'cf_sla_mode']);
-        if ($incomingMode === 'due-driven' && $this->findAppDueDateOperation($ticket->ticket_id, $newDue)) {
+        if ($incomingMode === 'due-driven' && $this->findAppDueDateOperation($ticket->ticket_id, $newDue, $event->occurredAt())) {
             return false;
         }
 
@@ -345,39 +345,58 @@ class DueDateChangedHandler
         Carbon $newDue,
         ?Carbon $eventAt = null
     ): ?FreshdeskOutboundOperation {
-        $matchesDueDate = static function (FreshdeskOutboundOperation $operation) use ($newDue): bool {
+        $referenceAt = ($eventAt ?? now())->copy()->utc();
+        $retryWindowHours = max(1, (int) config('freshdesk.outbound_retry.window_hours', 4));
+        $windowStart = $referenceAt->copy()->subHours($retryWindowHours + 1);
+        $windowEnd = $referenceAt->copy()->addMinutes(10);
+
+        $candidates = FreshdeskOutboundOperation::query()
+            ->where('ticket_id', $ticketId)
+            ->where('operation_type', 'change_due_date')
+            ->where('state', '!=', 'superseded')
+            ->where(function ($query) use ($windowStart, $windowEnd): void {
+                $query->whereBetween('created_at', [$windowStart, $windowEnd])
+                    ->orWhereBetween('completed_at', [$windowStart, $windowEnd]);
+            })
+            ->latest('created_at')
+            ->limit(20)
+            ->get();
+
+        $normalizedTarget = $newDue->copy()->utc();
+        $priorChanges = TicketDueDateChange::query()
+            ->where('ticket_id', $ticketId)
+            ->where('submitted_at', '<', $referenceAt)
+            ->get(['new_due_at', 'submitted_at']);
+
+        return $candidates->first(function (FreshdeskOutboundOperation $operation) use ($normalizedTarget, $priorChanges): bool {
             $operationDue = $operation->payload['new_due_date'] ?? null;
             if (! is_string($operationDue) || trim($operationDue) === '') {
                 return false;
             }
 
             try {
-                return Carbon::parse($operationDue)->utc()->equalTo($newDue->copy()->utc());
+                if (! Carbon::parse($operationDue)->utc()->equalTo($normalizedTarget)) {
+                    return false;
+                }
             } catch (\Throwable) {
                 return false;
             }
-        };
 
-        $baseQuery = FreshdeskOutboundOperation::query()
-            ->where('ticket_id', $ticketId)
-            ->where('operation_type', 'change_due_date');
-
-        if ($eventAt !== null) {
-            $nearEvent = (clone $baseQuery)
-                ->where('created_at', '<=', $eventAt->copy()->addMinutes(10))
-                ->latest('created_at')
-                ->cursor()
-                ->first($matchesDueDate);
-
-            if ($nearEvent !== null) {
-                return $nearEvent;
+            $opRefAt = ($operation->completed_at ?? $operation->created_at)?->copy()->utc();
+            if ($opRefAt === null) {
+                return true;
             }
-        }
 
-        return $baseQuery
-            ->latest('created_at')
-            ->cursor()
-            ->first($matchesDueDate);
+            // Skip operations already consumed by an earlier due-date change with the same target.
+            $alreadyConsumed = $priorChanges->contains(function (TicketDueDateChange $change) use ($normalizedTarget, $opRefAt): bool {
+                return $change->new_due_at !== null
+                    && Carbon::parse($change->new_due_at)->utc()->equalTo($normalizedTarget)
+                    && $change->submitted_at !== null
+                    && Carbon::parse($change->submitted_at)->utc()->greaterThanOrEqualTo($opRefAt);
+            });
+
+            return ! $alreadyConsumed;
+        });
     }
 
     private function resolveProcessingModeBeforeEvent(

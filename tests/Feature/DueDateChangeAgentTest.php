@@ -283,4 +283,84 @@ class DueDateChangeAgentTest extends TestCase
         $this->assertSame('Minh Tran', $changes[1]->agent_name);
         $this->assertSame(3003, $changes[1]->agent_id);
     }
+
+    public function test_direct_edit_matching_stale_or_consumed_app_operation_does_not_reuse_old_agent(): void
+    {
+        $ticket = $this->createTicketWithPolicy(20299);
+        $handler = app(DueDateChangedHandler::class);
+
+        $firstDue = '2026-12-20T16:59:00Z';
+        $this->createDueDateOperation(
+            $ticket->ticket_id,
+            $firstDue,
+            'Y Nguyen',
+            2001,
+            '2026-12-10T10:00:00Z'
+        );
+
+        // 1. App change consumed on Dec 10.
+        $firstEvent = $this->createDueDateEvent(
+            $ticket->ticket_id,
+            $firstDue,
+            '2026-12-10T10:00:05Z',
+            'Vi Tran',
+            9999,
+            ['cf_processing_mode' => 'due-driven']
+        );
+        $handler->handle($ticket->ticket_id, $firstEvent->getTicketData(), $firstEvent->getFieldChanges(), $firstEvent);
+
+        // 2. Direct edit 30 minutes later to a different date.
+        $secondEvent = $this->createDueDateEvent(
+            $ticket->ticket_id,
+            '2026-12-25T16:59:00Z',
+            '2026-12-10T10:30:00Z',
+            'Minh Tran',
+            3003,
+            ['cf_processing_mode' => 'due-driven']
+        );
+        $handler->handle($ticket->ticket_id, $secondEvent->getTicketData(), $secondEvent->getFieldChanges(), $secondEvent);
+
+        // 3. Direct edit 1 hour later reverting to the same date as step 1 (still inside 5h window, but already consumed).
+        $revertSameDayEvent = $this->createDueDateEvent(
+            $ticket->ticket_id,
+            $firstDue,
+            '2026-12-10T11:00:00Z',
+            'Minh Tran',
+            3003,
+            ['cf_processing_mode' => 'due-driven']
+        );
+        $handler->handle($ticket->ticket_id, $revertSameDayEvent->getTicketData(), $revertSameDayEvent->getFieldChanges(), $revertSameDayEvent);
+
+        // 4. Direct edit 2 days later to a different date, then back to firstDue (outside 5h window).
+        $laterOtherEvent = $this->createDueDateEvent(
+            $ticket->ticket_id,
+            '2026-12-26T16:59:00Z',
+            '2026-12-12T10:00:00Z',
+            'Lan Pham',
+            4004,
+            ['cf_processing_mode' => 'due-driven']
+        );
+        $handler->handle($ticket->ticket_id, $laterOtherEvent->getTicketData(), $laterOtherEvent->getFieldChanges(), $laterOtherEvent);
+
+        $laterRevertEvent = $this->createDueDateEvent(
+            $ticket->ticket_id,
+            $firstDue,
+            '2026-12-12T14:00:00Z',
+            'Lan Pham',
+            4004,
+            ['cf_processing_mode' => 'due-driven']
+        );
+        $handler->handle($ticket->ticket_id, $laterRevertEvent->getTicketData(), $laterRevertEvent->getFieldChanges(), $laterRevertEvent);
+
+        $changes = TicketDueDateChange::where('ticket_id', $ticket->ticket_id)
+            ->orderBy('change_number')
+            ->get();
+
+        $this->assertCount(5, $changes);
+        $this->assertSame('Y Nguyen', $changes[0]->agent_name);
+        $this->assertSame('Minh Tran', $changes[2]->agent_name);
+        $this->assertSame(3003, $changes[2]->agent_id);
+        $this->assertSame('Lan Pham', $changes[4]->agent_name);
+        $this->assertSame(4004, $changes[4]->agent_id);
+    }
 }

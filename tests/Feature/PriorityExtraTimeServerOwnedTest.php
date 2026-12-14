@@ -11,7 +11,6 @@ use App\Models\TicketSlaStage;
 use App\Models\TicketSlaStageMetric;
 use App\Services\FreshdeskApiService;
 use App\Services\Queue\FreshdeskOutboundService;
-use App\Services\SlaCalculationService;
 use App\Services\Sla\AppTimerSyncService;
 use App\Services\Sla\DueDateChangedHandler;
 use App\Services\Sla\HistoryService;
@@ -49,7 +48,7 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         $this->policy('Urgent', 6 * self::H, 1 * self::H, [0.5, 1.5, 2, 2]);
     }
 
-    public function test_uc1_upgrade_applies_extra_time_to_live_metrics_and_queues_the_push(): void
+    public function test_uc1_upgrade_applies_extra_time_to_live_metrics_without_pushing_native_due_by(): void
     {
         // Created 08:00, 1h used, Medium -> Urgent at 09:00.
         $ticket = $this->ticket('Medium', ttrUsed: 1 * self::H, rtUsed: 1 * self::H);
@@ -74,11 +73,14 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         // Layer budgets stay as before the change.
         $this->assertSame(49 * self::H, $this->layerBudget($ticket, 'L2'));
 
-        $push = FreshdeskOutboundOperation::query()
+        // Native due_by is untouched; server-owned deadlines are synced via cf_timer_history.db/fb.
+        $this->assertSame(0, FreshdeskOutboundOperation::query()
             ->where('operation_type', FreshdeskOutboundService::SYNC_PRIORITY_DUE)
-            ->sole();
-        $this->assertSame($ticket->ticket_id, (int) $push->ticket_id);
-        $this->assertSame('ready', $push->state);
+            ->count());
+
+        $payload = app(AppTimerSyncService::class)->generateCompactJson($ticket->fresh());
+        $this->assertSame('2026-08-10T12:00:00Z', $payload['db']);
+        $this->assertSame('2026-08-10T09:30:00Z', $payload['fb']);
     }
 
     public function test_uc2_upgrade_after_an_overdue_stage_keeps_the_old_due_date(): void
@@ -108,20 +110,22 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
             ->count());
     }
 
-    public function test_priority_change_without_extra_time_keeps_release_one_flow(): void
+    public function test_uc3_downgrade_applies_new_policy_and_resets_layers_under_server_owned_deadline(): void
     {
-        // UC-3 on a ticket that never got extra time: Freshdesk keeps the Due Date.
+        // UC-3 (downgrade after passing stage): server applies new policy and owns the deadline.
         $ticket = $this->ticket('Urgent', ttrUsed: 1 * self::H, rtUsed: 1800);
         $this->changePriority($ticket, 'Urgent', 'High', '2026-08-10T09:00:00Z');
 
         $this->assertStringStartsWith('UC-3:', $this->stageMetric($ticket, 'ttr')->result_reason);
         $ttr = $ticket->getOrCreateTtrMetric()->fresh();
-        $this->assertSame(6 * self::H, $ttr->total_seconds);   // untouched; Freshdesk webhook updates it
+        $this->assertSame(24 * self::H, $ttr->total_seconds);
+        $this->assertSame('2026-08-11T08:00:00+00:00', $ttr->latest_due_date_ttr->toIso8601String());
+        $this->assertSame((int) (7 * self::H), $this->layerBudget($ticket, 'L2'));
         $this->assertSame(0, FreshdeskOutboundOperation::query()->count());
-        $this->assertFalse(PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket));
+        $this->assertTrue(PriorityChangedHandler::ticketHasServerOwnedDeadline($ticket));
     }
 
-    public function test_uc2_uc4_on_a_ticket_without_extra_time_also_keep_release_one_flow(): void
+    public function test_uc4_downgrade_after_fail_keeps_server_owned_deadline_and_queues_fail_tag(): void
     {
         $ticket = $this->ticket('Urgent', ttrUsed: 7 * self::H, rtUsed: 1800, ttrDue: '2026-08-10T14:00:00Z');
         $this->changePriority($ticket, 'Urgent', 'High', '2026-08-10T16:00:00Z');
@@ -134,9 +138,9 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
             ->where('operation_type', FreshdeskOutboundService::ADD_TAG)
             ->count());
 
-        // Freshdesk's own recalculation is still followed for this ticket.
+        // Server-owned deadline (16:00 + 17h = 09:00 next day) is preserved against Freshdesk recalculation.
         $this->dueDateChanged($ticket, '2026-08-11T08:00:00Z', '2026-08-10T16:00:05Z');
-        $this->assertSame('2026-08-11T08:00:00+00:00', $ticket->getOrCreateTtrMetric()->fresh()->latest_due_date_ttr->toIso8601String());
+        $this->assertSame('2026-08-11T09:00:00+00:00', $ticket->getOrCreateTtrMetric()->fresh()->latest_due_date_ttr->toIso8601String());
     }
 
     public function test_uc3_after_extra_time_is_applied_by_the_server_and_resets_layers(): void
@@ -154,9 +158,8 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         $this->assertSame('2026-08-11T08:00:00+00:00', $ttr->latest_due_date_ttr->toIso8601String());   // 10:00 + 22h
         $this->assertSame((int) (7 * self::H), $this->layerBudget($ticket, 'L2'));
         $this->assertSame((int) (9.5 * self::H), $this->layerBudget($ticket, 'L3'));
-        $this->assertSame(1, FreshdeskOutboundOperation::query()
+        $this->assertSame(0, FreshdeskOutboundOperation::query()
             ->where('operation_type', FreshdeskOutboundService::SYNC_PRIORITY_DUE)
-            ->where('state', 'ready')
             ->count());
     }
 
@@ -200,9 +203,8 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         $this->assertSame(4 * self::H, $ttr->total_seconds);
         $this->assertSame('priority-driven', $ttr->processing_mode);
         $this->assertSame(0, TicketSlaStage::query()->where('trigger_type', 'due_date_change')->count());
-        $this->assertSame(1, FreshdeskOutboundOperation::query()
+        $this->assertSame(0, FreshdeskOutboundOperation::query()
             ->where('operation_type', FreshdeskOutboundService::SYNC_PRIORITY_DUE)
-            ->where('state', 'ready')
             ->count());
     }
 
@@ -320,24 +322,6 @@ class PriorityExtraTimeServerOwnedTest extends TestCase
         $this->assertSame('VIP SLA - Urgent', $rows[2]['type_priority']);
         $this->assertSame('Pass', $rows[1]['status']);   // High stage checkpointed by the Urgent change
         $this->assertSame('---', $rows[2]['status']);    // current stage still open
-    }
-
-    public function test_resuming_to_a_run_status_queues_the_due_date_push_again(): void
-    {
-        $ticket = $this->ticket('Medium', ttrUsed: 1 * self::H, rtUsed: 1 * self::H);
-        $this->changePriority($ticket, 'Medium', 'Urgent', '2026-08-10T09:00:00Z');
-        FreshdeskOutboundOperation::query()->update(['state' => 'completed']);
-
-        $event = $this->event($ticket, TicketEvent::EVENT_STATUS_CHANGED, [[
-            'field' => 'status', 'old_value' => 'Pending', 'new_value' => 'Open',
-        ]], '2026-08-10T10:00:00Z', ['status' => 'Open']);
-        $method = new ReflectionMethod(SlaCalculationService::class, 'pushServerOwnedDueOnResume');
-        $method->invoke(app(SlaCalculationService::class), $ticket->ticket_id, $event->getFieldChanges(), $event);
-
-        $this->assertSame(1, FreshdeskOutboundOperation::query()
-            ->where('operation_type', FreshdeskOutboundService::SYNC_PRIORITY_DUE)
-            ->where('state', 'ready')
-            ->count());
     }
 
     public function test_fail_time_keeps_the_extra_time_when_priority_extra_time_is_on(): void
