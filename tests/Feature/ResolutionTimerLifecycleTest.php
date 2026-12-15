@@ -145,7 +145,7 @@ class ResolutionTimerLifecycleTest extends TestCase
         $this->assertNull($statusMetric->resolution_started_at);
     }
 
-    public function test_due_driven_reopen_adds_closed_duration_to_resolution_time(): void
+    public function test_due_driven_reopen_resumes_from_reopen_without_adding_closed_duration(): void
     {
         $ticket = Ticket::create([
             'ticket_id' => 77777,
@@ -174,8 +174,8 @@ class ResolutionTimerLifecycleTest extends TestCase
         $handler->handle($ticket->ticket_id, ['status' => 3], [['field' => 'status', 'old_value' => 'Closed', 'new_value' => 'Processing']], $event2);
 
         $statusMetric = $ticket->fresh()->getOrCreateStatusMetric();
-        // Due-driven: thời gian End 3 ngày PHẢI được cộng vào resolution_total_seconds.
-        $this->assertSame(3600 + (3 * 86400), $statusMetric->resolution_total_seconds);
+        // Cả 2 chế độ đều giữ nguyên E2E đã chốt ở Closed và chạy tiếp từ mốc Reopen.
+        $this->assertSame(3600, $statusMetric->resolution_total_seconds);
         $this->assertNotNull($statusMetric->resolution_started_at);
         $this->assertSame('2026-09-04 09:00:00', Carbon::parse($statusMetric->resolution_started_at)->format('Y-m-d H:i:s'));
     }
@@ -235,7 +235,9 @@ class ResolutionTimerLifecycleTest extends TestCase
         $reopened = $this->createStatusEvent($ticket, 'Closed', 'Processing', Carbon::parse('2026-09-01 11:00:00'));
         $handler->handle($ticket->ticket_id, ['status' => 3], $reopened->field_changes, $reopened);
 
-        $this->assertSame(10800, $ticket->fresh()->getOrCreateStatusMetric()->resolution_total_seconds);
+        $statusMetric = $ticket->fresh()->getOrCreateStatusMetric();
+        $this->assertSame(7200, $statusMetric->resolution_total_seconds);
+        $this->assertSame('2026-09-01 11:00:00', Carbon::parse($statusMetric->resolution_started_at)->format('Y-m-d H:i:s'));
     }
 
     private function createStatusEvent(Ticket $ticket, string $oldStatus, string $newStatus, Carbon $timestamp): TicketEvent

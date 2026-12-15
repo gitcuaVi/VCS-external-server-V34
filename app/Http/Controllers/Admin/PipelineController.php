@@ -39,10 +39,17 @@ class PipelineController extends Controller
         $admin = $request->attributes->get('admin_user');
         $canAct = $admin instanceof AdminUser && $admin->hasAnyRole(self::ACTION_ROLES);
 
+        $rawTicketId = trim((string) $request->query('ticket_id', ''));
+        $ticketId = preg_match('/^\d{1,18}$/', $rawTicketId) === 1 ? (int) $rawTicketId : null;
+
         // Every list pages with ?page=N (the paginators read it from this request).
         [$items, $page, $moreUrl] = $step === 'logic'
-            ? $this->logicRows($tab, $canAct)
-            : $this->outboundRows($tab, $canAct);
+            ? $this->logicRows($tab, $canAct, $ticketId)
+            : $this->outboundRows($tab, $canAct, $ticketId);
+
+        $ticketCounts = $ticketId !== null
+            ? ($step === 'logic' ? $this->logicTicketCounts($ticketId) : $this->outboundTicketCounts($ticketId))
+            : null;
 
         return response()->json([
             'items' => $items,
@@ -53,7 +60,9 @@ class PipelineController extends Controller
             'per_page' => $page->perPage(),
             'more_url' => $canAct ? $moreUrl : null,
             'can_act' => $canAct,
-            'tab_actions' => $canAct && $step === 'outbound' && $tab === 'failed' && $page->total() > 0 ? [[
+            'ticket_id' => $ticketId !== null ? (string) $ticketId : null,
+            'ticket_counts' => $ticketCounts,
+            'tab_actions' => $ticketId === null && $canAct && $step === 'outbound' && $tab === 'failed' && $page->total() > 0 ? [[
                 'label' => 'Chạy lại tất cả',
                 'icon' => 'fa-play',
                 'tone' => 'amber',
@@ -65,42 +74,52 @@ class PipelineController extends Controller
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: LengthAwarePaginator, 2: string} */
-    private function logicRows(string $tab, bool $canAct): array
+    private function logicRows(string $tab, bool $canAct, ?int $ticketId): array
     {
+        $moreUrl = route('admin.blocked.index', array_filter(['ticket_id' => $ticketId]));
+
         if ($tab === 'blocked') {
-            $blocked = $this->unblocker->blockedTickets(null, self::LIMIT);
+            $blocked = $this->unblocker->blockedTickets($ticketId, self::LIMIT);
 
             return [
                 array_map(fn (object $row): array => $this->presenter->blockedTicket($row, $canAct), $blocked->items()),
                 $blocked,
-                route('admin.blocked.index'),
+                $moreUrl,
             ];
         }
 
-        $events = TicketEvent::query()->where('status', $tab)->orderBy('received_at')->paginate(self::LIMIT);
+        $events = TicketEvent::query()
+            ->where('status', $tab)
+            ->when($ticketId !== null, fn ($query) => $query->where('ticket_id', $ticketId))
+            ->orderBy('received_at')
+            ->paginate(self::LIMIT);
 
         return [
             collect($events->items())->map(fn (TicketEvent $event): array => $this->presenter->event($event))->all(),
             $events,
-            route('admin.blocked.index'),
+            $moreUrl,
         ];
     }
 
     /** @return array{0: list<array<string, mixed>>, 1: LengthAwarePaginator, 2: string} */
-    private function outboundRows(string $tab, bool $canAct): array
+    private function outboundRows(string $tab, bool $canAct, ?int $ticketId): array
     {
         if ($tab === 'suspended') {
-            $suspensions = TicketSyncSuspension::query()->orderByDesc('suspended_at')->paginate(self::LIMIT);
+            $suspensions = TicketSyncSuspension::query()
+                ->when($ticketId !== null, fn ($query) => $query->where('ticket_id', $ticketId))
+                ->orderByDesc('suspended_at')
+                ->paginate(self::LIMIT);
 
             return [
                 collect($suspensions->items())
                     ->map(fn (TicketSyncSuspension $row): array => $this->presenter->suspension($row, $canAct))->all(),
                 $suspensions,
-                route('admin.suspended.index'),
+                route('admin.suspended.index', array_filter(['ticket_id' => $ticketId])),
             ];
         }
 
-        $query = FreshdeskOutboundOperation::query();
+        $query = FreshdeskOutboundOperation::query()
+            ->when($ticketId !== null, fn ($q) => $q->where('ticket_id', $ticketId));
         $query = match ($tab) {
             'waiting' => $query->where('state', 'ready')->whereNull('last_error')->orderBy('available_at'),
             'retrying' => $query->where('state', 'ready')->whereNotNull('last_error')->orderBy('available_at'),
@@ -124,7 +143,49 @@ class PipelineController extends Controller
         return [
             $operations->map(fn (FreshdeskOutboundOperation $operation): array => $this->presenter->operation($operation, $retryableIds, $suspendedTickets, $canAct))->all(),
             $page,
-            route('admin.outbound.index', ['state' => $state]),
+            route('admin.outbound.index', array_filter(['state' => $state, 'ticket_id' => $ticketId])),
+        ];
+    }
+
+    /** @return array<string, int> */
+    private function logicTicketCounts(int $ticketId): array
+    {
+        $byStatus = TicketEvent::query()
+            ->where('ticket_id', $ticketId)
+            ->whereIn('status', [
+                TicketEvent::STATUS_PENDING,
+                TicketEvent::STATUS_QUEUED,
+                TicketEvent::STATUS_PROCESSING,
+            ])
+            ->selectRaw('status, COUNT(*) AS aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $isBlocked = TicketEvent::query()
+            ->where('ticket_id', $ticketId)
+            ->where('status', TicketEvent::STATUS_FAILED)
+            ->exists();
+
+        return [
+            'pending' => (int) ($byStatus[TicketEvent::STATUS_PENDING] ?? 0),
+            'queued' => (int) ($byStatus[TicketEvent::STATUS_QUEUED] ?? 0),
+            'processing' => (int) ($byStatus[TicketEvent::STATUS_PROCESSING] ?? 0),
+            'blocked' => $isBlocked ? 1 : 0,
+        ];
+    }
+
+    /** @return array<string, int> */
+    private function outboundTicketCounts(int $ticketId): array
+    {
+        $base = fn () => FreshdeskOutboundOperation::query()->where('ticket_id', $ticketId);
+
+        return [
+            'waiting' => $base()->where('state', 'ready')->whereNull('last_error')->count(),
+            'retrying' => $base()->where('state', 'ready')->whereNotNull('last_error')->count(),
+            'running' => $base()->whereIn('state', ['dispatched', 'processing'])->count(),
+            'failed' => $base()->openFailed()->count(),
+            'suspended' => TicketSyncSuspension::query()->where('ticket_id', $ticketId)->count(),
+            'completed' => $base()->where('state', 'completed')->where('completed_at', '>=', now()->subDay())->count(),
         ];
     }
 }

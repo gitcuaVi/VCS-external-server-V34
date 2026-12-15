@@ -18,6 +18,23 @@
 
         <div id="pipeline-tabs" class="flex border-b border-slate-200 bg-slate-100 px-6 gap-2 pt-3 flex-shrink-0 overflow-x-auto"></div>
 
+        <form id="pipeline-ticket-filter" onsubmit="applyPipelineTicketFilter(event)" class="flex items-center gap-2 px-6 py-3 border-b border-slate-200 bg-white flex-shrink-0 flex-wrap">
+            <label for="pipeline-ticket-input" class="text-xs font-bold text-slate-600">Ticket ID</label>
+            <div class="relative">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                <input id="pipeline-ticket-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="18" autocomplete="off"
+                    placeholder="VD: 19895"
+                    class="w-44 pl-8 pr-3 py-1.5 text-sm font-mono rounded-lg border border-slate-300 focus:border-sky-500 focus:ring-2 focus:ring-sky-200 outline-none">
+            </div>
+            <button type="submit" class="bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3.5 py-1.5 rounded-lg transition-colors shadow-xs">
+                <i class="fa-solid fa-filter mr-1"></i> Tìm
+            </button>
+            <button type="button" id="pipeline-ticket-clear" onclick="clearPipelineTicketFilter()" class="hidden text-xs font-semibold text-slate-600 hover:text-slate-900 px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors">
+                Xoá lọc
+            </button>
+            <span id="pipeline-ticket-note" class="text-[11px] text-slate-500"></span>
+        </form>
+
         <div class="flex-1 flex min-h-0 divide-x divide-slate-200">
             <div class="w-1/3 p-4 overflow-y-auto bg-slate-50/60 flex flex-col">
                 <div id="pipeline-tab-actions" class="hidden mb-3 flex-wrap gap-2"></div>
@@ -127,22 +144,82 @@
         emerald: 'bg-emerald-600 hover:bg-emerald-700',
         slate: 'bg-slate-600 hover:bg-slate-700',
     };
-    const pipelineState = { step: null, tab: null, items: [], changed: false, page: 1, lastPage: 1 };
-    const pipelineRowsUrl = (step, tab, page) => @json(url('/admin/pipeline')) + '/' + step + '/' + tab + '?page=' + page;
+    const pipelineState = { step: null, tab: null, items: [], changed: false, page: 1, lastPage: 1, ticketId: '' };
+    const pipelineRowsUrl = (step, tab, page, ticketId) => {
+        const params = new URLSearchParams({ page });
+        if (ticketId) {
+            params.set('ticket_id', ticketId);
+        }
+        return @json(url('/admin/pipeline')) + '/' + step + '/' + tab + '?' + params.toString();
+    };
 
     function openPipelineModal(step, tab) {
         const config = PIPELINE[step];
         pipelineState.step = step;
+        pipelineState.ticketId = '';
         document.getElementById('pipeline-title').textContent = config.title;
         document.getElementById('pipeline-source').textContent = config.source;
         document.getElementById('pipeline-icon').className = 'fa-solid text-xl ' + config.icon;
         document.getElementById('pipeline-icon-box').className = 'w-10 h-10 rounded-xl border flex items-center justify-center ' + config.iconBox;
+        document.getElementById('pipeline-ticket-input').value = '';
+        updatePipelineTicketFilterUi(null);
 
         const modal = document.getElementById('pipeline-modal');
         modal.classList.remove('hidden');
         modal.classList.add('flex');
         renderPipelineTabs();
         switchPipelineTab(tab);
+    }
+
+    function updatePipelineTabCounts(ticketCounts) {
+        if (!pipelineState.step) return;
+        PIPELINE[pipelineState.step].tabs.forEach(tab => {
+            const badge = document.getElementById('pipeline-tab-count-' + tab.id);
+            if (!badge) return;
+            const filtered = ticketCounts && Object.prototype.hasOwnProperty.call(ticketCounts, tab.id);
+            badge.textContent = `(${filtered ? ticketCounts[tab.id] : tab.count})`;
+            badge.classList.toggle('bg-sky-100', !!filtered);
+            badge.classList.toggle('text-sky-700', !!filtered);
+            badge.classList.toggle('bg-slate-200', !filtered);
+            badge.classList.toggle('text-slate-700', !filtered);
+        });
+    }
+
+    function updatePipelineTicketFilterUi(data) {
+        const note = document.getElementById('pipeline-ticket-note');
+        const clearBtn = document.getElementById('pipeline-ticket-clear');
+        clearBtn.classList.toggle('hidden', pipelineState.ticketId === '');
+
+        if (pipelineState.ticketId === '' || !data) {
+            note.textContent = '';
+            updatePipelineTabCounts(null);
+            return;
+        }
+
+        updatePipelineTabCounts(data.ticket_counts);
+        const total = Object.values(data.ticket_counts || {}).reduce((sum, n) => sum + n, 0);
+        note.textContent = `Ticket ${pipelineState.ticketId}: ${total} mục trên tất cả các bước`;
+    }
+
+    function applyPipelineTicketFilter(event) {
+        event.preventDefault();
+        const input = document.getElementById('pipeline-ticket-input');
+        const value = input.value.trim();
+        if (value !== '' && !/^\d{1,18}$/.test(value)) {
+            document.getElementById('pipeline-ticket-note').textContent = 'Ticket ID chỉ gồm chữ số.';
+            input.focus();
+            return;
+        }
+        pipelineState.ticketId = value;
+        pipelineState.page = 1;
+        loadPipelineRows(false);
+    }
+
+    function clearPipelineTicketFilter() {
+        pipelineState.ticketId = '';
+        pipelineState.page = 1;
+        document.getElementById('pipeline-ticket-input').value = '';
+        loadPipelineRows(false);
     }
 
     function closePipelineModal() {
@@ -166,7 +243,7 @@
             button.innerHTML = `
                 <span class="w-2 h-2 rounded-full ${tab.color}"></span>
                 <span>${escapeHtml(tab.label)}</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] bg-slate-200 text-slate-700 font-mono font-bold">(${tab.count})</span>
+                <span id="pipeline-tab-count-${tab.id}" class="px-2 py-0.5 rounded-full text-[10px] bg-slate-200 text-slate-700 font-mono font-bold">(${tab.count})</span>
             `;
             container.appendChild(button);
         });
@@ -208,7 +285,7 @@
             resetPipelineDetail();
         }
 
-        fetch(pipelineRowsUrl(pipelineState.step, pipelineState.tab, pipelineState.page), {
+        fetch(pipelineRowsUrl(pipelineState.step, pipelineState.tab, pipelineState.page, pipelineState.ticketId), {
             headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
         })
             .then(res => {
@@ -224,6 +301,7 @@
             .then(data => {
                 if (!data) return;
                 loading.classList.add('hidden');
+                updatePipelineTicketFilterUi(data);
                 pipelineState.items = data.items;
                 renderPipelineTabActions(data.tab_actions || []);
 
@@ -238,6 +316,16 @@
                 renderPipelineFooter(data);
 
                 if (data.items.length === 0) {
+                    const filtering = pipelineState.ticketId !== '';
+                    empty.innerHTML = `
+                        <div class="w-12 h-12 rounded-2xl bg-slate-100 border border-slate-200/80 flex items-center justify-center text-slate-400 mx-auto mb-3 shadow-xs">
+                            <i class="fa-solid fa-inbox text-xl"></i>
+                        </div>
+                        <h4 class="text-xs font-bold text-slate-700 mb-1">${filtering ? 'Không có mục nào của ticket này' : 'Không có mục nào'}</h4>
+                        <p class="text-[11px] text-slate-400 leading-relaxed max-w-[220px] mx-auto">${filtering
+                            ? `Bước này không có mục nào của ticket ${escapeHtml(pipelineState.ticketId)}. Xem số trên các tab để biết ticket đang nằm ở bước nào.`
+                            : 'Bước này hiện không có mục nào cần xử lý.'}</p>
+                    `;
                     empty.classList.remove('hidden');
                     resetPipelineDetail();
                     return;
