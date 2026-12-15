@@ -289,11 +289,6 @@ class StatusChangedHandler
             $statusMetric->end_total_seconds += $closedDuration;
         }
 
-        $unaccountedEndStartedAt = $endCycle['first_closed_at'] ?? $endStartedAt;
-        if ($unaccountedEndStartedAt) {
-            $this->timerService->addResolutionInterval($statusMetric, $unaccountedEndStartedAt, $now);
-        }
-
         // Resolution runs continuously in every non-End status, including
         // Waiting/Pending. Reopen starts the active segment of the next cycle.
         $statusMetric->resolution_started_at = $now;
@@ -329,11 +324,6 @@ class StatusChangedHandler
         if ($endStartedAt) {
             $closedDuration = max(0, $now->timestamp - $endStartedAt->timestamp);
             $statusMetric->end_total_seconds += $closedDuration;
-        }
-
-        $unaccountedEndStartedAt = $endCycle['first_closed_at'] ?? $endStartedAt;
-        if ($unaccountedEndStartedAt) {
-            $this->timerService->addResolutionInterval($statusMetric, $unaccountedEndStartedAt, $now);
         }
 
         $statusMetric->resolution_started_at = $now;

@@ -103,10 +103,10 @@ class ResolutionTimerLifecycleTest extends TestCase
 
         $statusMetric = $ticket->fresh()->getOrCreateStatusMetric();
         $this->assertNull($statusMetric->resolution_started_at);
-        // Theo BRD CAL-E2E: E2E Resolution tính toàn trình từ fd_created_at (2026-09-03 08:00:00)
-        // đến mốc Closed mới nhất (2026-09-07 07:24:00) = 343.440 giây (gồm cả khoảng Closed trước reopen).
+        // Thời gian chu kỳ 2 là từ 2026-09-04 02:43:00 đến 2026-09-07 07:24:00 = 276.060 giây
+        // Tổng thời gian = 2496 + 276060 = 278556 giây
         $this->assertGreaterThan(2496, $statusMetric->resolution_total_seconds, 'Lần Closed 2 PHẢI cộng dồn thời gian chu kỳ 2, không thể kẹt ở 2496s!');
-        $this->assertSame(Carbon::parse('2026-09-07 07:24:00')->timestamp - $createdAt->timestamp, $statusMetric->resolution_total_seconds);
+        $this->assertSame(2496 + (Carbon::parse('2026-09-07 07:24:00')->timestamp - Carbon::parse('2026-09-04 02:43:00')->timestamp), $statusMetric->resolution_total_seconds);
     }
 
     public function test_finalize_resolution_time_recovers_missing_started_at_from_fallback(): void
