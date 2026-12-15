@@ -7,6 +7,21 @@
     $fmt = fn ($value) => $value?->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y');
     // Which bulk buttons make sense for the rows shown.
     $selectable = in_array($state, ['failed', 'retrying', 'ready', 'acknowledged'], true);
+    $stateTone = fn (string $code) => match ($code) {
+        'failed' => 'bg-rose-50 text-rose-700 border-rose-200',
+        'retrying' => 'bg-amber-50 text-amber-700 border-amber-200',
+        'processing' => 'bg-sky-50 text-sky-700 border-sky-200',
+        'completed' => 'bg-emerald-50 text-emerald-700 border-emerald-200',
+        'acknowledged' => 'bg-teal-50 text-teal-700 border-teal-200',
+        'superseded' => 'bg-slate-100 text-slate-500 border-slate-200',
+        default => 'bg-slate-50 text-slate-700 border-slate-200',
+    };
+    $displayState = fn ($op) => match (true) {
+        $op->state === 'failed' && $op->acknowledged_at !== null => 'acknowledged',
+        $op->state === 'ready' && $op->last_error !== null => 'retrying',
+        in_array($op->state, ['dispatched', 'processing'], true) => 'processing',
+        default => (string) $op->state,
+    };
 @endphp
 <div class="space-y-6">
     <div class="flex items-start justify-between gap-4">
@@ -88,6 +103,7 @@
                     @endif
                     <th class="px-4 py-3">Ticket</th>
                     <th class="px-4 py-3">Loại</th>
+                    <th class="px-4 py-3 whitespace-nowrap">Trạng thái</th>
                     <th class="px-4 py-3">Lỗi gần nhất</th>
                     <th class="px-4 py-3 whitespace-nowrap">Lần thử</th>
                     <th class="px-4 py-3 whitespace-nowrap">Tạo lúc</th>
@@ -103,6 +119,12 @@
                         @endif
                         <td class="px-4 py-3 font-mono font-semibold text-slate-900">{{ $op->ticket_id }}</td>
                         <td class="px-4 py-3 text-slate-700" title="{{ $op->operation_type }}">{{ \App\Support\AdminLabels::operation($op->operation_type) }}</td>
+                        @php($opState = $displayState($op))
+                        <td class="px-4 py-3 whitespace-nowrap">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border {{ $stateTone($opState) }}">
+                                {{ \App\Support\AdminLabels::operationState($opState) }}
+                            </span>
+                        </td>
                         <td class="px-4 py-3 text-slate-600 max-w-md break-words">{{ \Illuminate\Support\Str::limit((string) $op->last_error, 300) }}</td>
                         <td class="px-4 py-3 whitespace-nowrap text-slate-600">
                             {{ $op->attempt_count }}
@@ -170,7 +192,7 @@
                         </td>
                     </tr>
                     <tr class="hidden bg-slate-50/70" data-detail>
-                        <td colspan="{{ $selectable ? 8 : 7 }}" class="px-6 py-4">
+                        <td colspan="{{ $selectable ? 9 : 8 }}" class="px-6 py-4">
                             <div class="space-y-3">
                                 @if($op->acknowledged_at)
                                     <div class="text-[11px] text-emerald-700 font-semibold">
@@ -192,7 +214,7 @@
                     </tr>
                 @empty
                     <tr>
-                        <td colspan="{{ $selectable ? 8 : 7 }}" class="px-4 py-8 text-center text-slate-500">Không có thao tác nào.</td>
+                        <td colspan="{{ $selectable ? 9 : 8 }}" class="px-4 py-8 text-center text-slate-500">Không có thao tác nào.</td>
                     </tr>
                 @endforelse
             </tbody>

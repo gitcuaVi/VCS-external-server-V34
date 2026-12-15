@@ -26,7 +26,7 @@ class OutboundOperationController extends Controller
      * 'processing' here covers both 'dispatched' and 'processing' (in flight).
      * 'acknowledged' is a failed operation an operator marked as handled.
      */
-    public const STATES = ['failed', 'retrying', 'ready', 'processing', 'completed', 'superseded', 'acknowledged'];
+    public const STATES = ['all', 'failed', 'retrying', 'ready', 'processing', 'completed', 'superseded', 'acknowledged'];
 
     public const BULK_ACTIONS = ['retry', 'ack', 'unack', 'stop'];
 
@@ -52,6 +52,7 @@ class OutboundOperationController extends Controller
                 $state === 'retrying',
                 fn ($query) => $query->where('state', 'ready')->whereNotNull('last_error'),
                 fn ($query) => match ($state) {
+                    'all' => $query,
                     'failed' => $query->openFailed(),
                     'acknowledged' => $query->where('state', 'failed')->whereNotNull('acknowledged_at'),
                     'processing' => $query->whereIn('state', ['dispatched', 'processing']),

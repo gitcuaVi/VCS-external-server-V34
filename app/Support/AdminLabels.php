@@ -20,6 +20,7 @@ final class AdminLabels
     ];
 
     public const OPERATION_STATES = [
+        'all' => 'Tất cả',
         'failed' => 'Thất bại chưa xử lý',
         'retrying' => 'Đang chờ thử lại',
         'ready' => 'Chờ gửi',

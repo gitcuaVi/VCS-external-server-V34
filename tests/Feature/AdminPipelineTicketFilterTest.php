@@ -184,4 +184,20 @@ class AdminPipelineTicketFilterTest extends TestCase
             ->assertJsonPath('ticket_id', null)
             ->assertJsonPath('ticket_counts', null);
     }
+
+    public function test_outbound_operations_page_shows_status_column_and_all_state_filter(): void
+    {
+        $this->createOperation(19895, 'failed', 'HTTP 400');
+        $this->createOperation(19895, 'ready', 'Temporary 503');
+        $this->createOperation(19895, 'completed', null, true);
+
+        $response = $this->actingAsAdmin()
+            ->get('/admin/outbound-operations?state=all&ticket_id=19895');
+
+        $response->assertOk()
+            ->assertSee('Trạng thái')
+            ->assertSee('Thất bại chưa xử lý')
+            ->assertSee('Đang chờ thử lại')
+            ->assertSee('Hoàn tất');
+    }
 }
