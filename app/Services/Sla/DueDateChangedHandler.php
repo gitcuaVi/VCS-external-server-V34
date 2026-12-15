@@ -349,14 +349,17 @@ class DueDateChangedHandler
         $retryWindowHours = max(1, (int) config('freshdesk.outbound_retry.window_hours', 4));
         $windowStart = $referenceAt->copy()->subHours($retryWindowHours + 1);
         $windowEnd = $referenceAt->copy()->addMinutes(10);
+        $recentSince = now()->utc()->subHours($retryWindowHours + 1);
 
         $candidates = FreshdeskOutboundOperation::query()
             ->where('ticket_id', $ticketId)
             ->where('operation_type', 'change_due_date')
             ->where('state', '!=', 'superseded')
-            ->where(function ($query) use ($windowStart, $windowEnd): void {
+            ->where(function ($query) use ($windowStart, $windowEnd, $recentSince): void {
                 $query->whereBetween('created_at', [$windowStart, $windowEnd])
-                    ->orWhereBetween('completed_at', [$windowStart, $windowEnd]);
+                    ->orWhereBetween('completed_at', [$windowStart, $windowEnd])
+                    ->orWhere('created_at', '>=', $recentSince)
+                    ->orWhere('completed_at', '>=', $recentSince);
             })
             ->latest('created_at')
             ->limit(20)

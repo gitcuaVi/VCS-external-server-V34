@@ -289,11 +289,9 @@ class StatusChangedHandler
             $statusMetric->end_total_seconds += $closedDuration;
         }
 
-        if ($ttrMetric->processing_mode === 'due-driven') {
-            $unaccountedEndStartedAt = $endCycle['first_closed_at'] ?? $endStartedAt;
-            if ($unaccountedEndStartedAt) {
-                $this->timerService->addResolutionInterval($statusMetric, $unaccountedEndStartedAt, $now);
-            }
+        $unaccountedEndStartedAt = $endCycle['first_closed_at'] ?? $endStartedAt;
+        if ($unaccountedEndStartedAt) {
+            $this->timerService->addResolutionInterval($statusMetric, $unaccountedEndStartedAt, $now);
         }
 
         // Resolution runs continuously in every non-End status, including
@@ -333,11 +331,9 @@ class StatusChangedHandler
             $statusMetric->end_total_seconds += $closedDuration;
         }
 
-        if ($ttrMetric->processing_mode === 'due-driven') {
-            $unaccountedEndStartedAt = $endCycle['first_closed_at'] ?? $endStartedAt;
-            if ($unaccountedEndStartedAt) {
-                $this->timerService->addResolutionInterval($statusMetric, $unaccountedEndStartedAt, $now);
-            }
+        $unaccountedEndStartedAt = $endCycle['first_closed_at'] ?? $endStartedAt;
+        if ($unaccountedEndStartedAt) {
+            $this->timerService->addResolutionInterval($statusMetric, $unaccountedEndStartedAt, $now);
         }
 
         $statusMetric->resolution_started_at = $now;
