@@ -53,7 +53,11 @@ class HistoryService
      */
     protected function formatPriorityStages(Ticket $ticket, $stages, string $type): array
     {
-        return $stages->map(function ($stage) use ($ticket, $type): array {
+        // Release 1 (flag off) still stores the extra time it calculates, but it
+        // is never applied to the Due Date, so the column must not show it.
+        $showExtraTime = PriorityChangedHandler::serverOwnsPriorityDeadline();
+
+        return $stages->map(function ($stage) use ($ticket, $type, $showExtraTime): array {
             $metric = $stage->metrics->firstWhere('metric_type', $type);
 
             return [
@@ -62,7 +66,7 @@ class HistoryService
                 'type_priority' => SlaPolicy::effectiveTicketType($ticket->ticket_type) . ' - ' . $stage->priority,
                 'sla_priority' => $metric ? ($metric->sla_goal_seconds / 3600) . 'h' : '---',
                 'used_total' => $metric ? $this->formatDuration((int) ($metric->used_at_checkpoint_seconds ?? $metric->used_before_seconds)) : '---',
-                'extra_time' => $metric && $metric->extra_time_granted_seconds > 0
+                'extra_time' => $showExtraTime && $metric && $metric->extra_time_granted_seconds > 0
                     ? $this->formatDuration($metric->extra_time_granted_seconds)
                     : '---',
                 'timestamp' => $stage->opened_at
