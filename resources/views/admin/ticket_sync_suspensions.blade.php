@@ -30,6 +30,24 @@
         </form>
     </div>
 
+    <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
+        <form action="{{ route('admin.suspended.index') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+                <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Tìm theo Ticket ID</label>
+                <input type="number" min="1" name="ticket_id" value="{{ $ticketId ?? '' }}" placeholder="VD: 19990"
+                    class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
+            </div>
+            <div class="flex items-end space-x-2">
+                <button type="submit" class="flex-1 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition-colors shadow-xs">
+                    <i class="fa-solid fa-filter mr-1"></i> Lọc
+                </button>
+                <a href="{{ route('admin.suspended.index') }}" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 transition-colors">
+                    Đặt lại
+                </a>
+            </div>
+        </form>
+    </div>
+
     <div class="bg-white border border-slate-200/80 rounded-xl shadow-xs">
         <div class="overflow-x-auto">
         <table class="min-w-full text-xs">

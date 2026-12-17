@@ -107,8 +107,12 @@ class TicketSyncSuspensionService
         return TicketSyncSuspension::query()->count();
     }
 
-    public function paginate(int $perPage = 50): LengthAwarePaginator
+    public function paginate(int $perPage = 50, ?int $ticketId = null): LengthAwarePaginator
     {
-        return TicketSyncSuspension::query()->orderByDesc('suspended_at')->paginate($perPage);
+        return TicketSyncSuspension::query()
+            ->when($ticketId !== null, fn ($query) => $query->where('ticket_id', $ticketId))
+            ->orderByDesc('suspended_at')
+            ->paginate($perPage)
+            ->withQueryString();
     }
 }

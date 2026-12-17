@@ -20,10 +20,16 @@ class TicketSyncSuspensionController extends Controller
         private readonly AdminAuditService $audit,
     ) {}
 
-    public function index(): View
+    public function index(Request $request): View
     {
+        $filters = $request->validate([
+            'ticket_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $ticketId = isset($filters['ticket_id']) ? (int) $filters['ticket_id'] : null;
+
         return view('admin.ticket_sync_suspensions', [
-            'suspensions' => $this->suspensions->paginate(),
+            'suspensions' => $this->suspensions->paginate(50, $ticketId),
+            'ticketId' => $ticketId,
         ]);
     }
 

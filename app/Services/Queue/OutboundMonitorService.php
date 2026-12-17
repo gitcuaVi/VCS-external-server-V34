@@ -58,7 +58,7 @@ class OutboundMonitorService
      *
      * @return Collection<int, array<string, mixed>>
      */
-    public function errorGroups(): Collection
+    public function errorGroups(?int $ticketId = null): Collection
     {
         $groups = [];
 
@@ -87,9 +87,17 @@ class OutboundMonitorService
             });
 
         return collect($groups)
-            ->map(function (array $group): array {
+            ->when(
+                $ticketId !== null,
+                fn (Collection $items) => $items->filter(fn (array $group): bool => isset($group['tickets'][$ticketId]))
+            )
+            ->map(function (array $group) use ($ticketId): array {
                 $ticketIds = array_keys($group['tickets']);
+                if ($ticketId !== null) {
+                    $ticketIds = array_values(array_unique(array_merge([$ticketId], $ticketIds)));
+                }
                 $group['ticket_count'] = count($ticketIds);
+                $group['ticket_ids'] = $ticketIds;
                 $group['sample_tickets'] = array_slice($ticketIds, 0, self::SAMPLE_TICKETS);
                 unset($group['tickets']);
 

@@ -8,6 +8,24 @@
 
     @include('admin.partials.sync_tabs', ['active' => 'groups'])
 
+    <div class="bg-white border border-slate-200/80 rounded-xl p-4 shadow-xs">
+        <form action="{{ route('admin.outbound.groups') }}" method="GET" class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div>
+                <label class="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">Ticket ID</label>
+                <input type="number" min="1" name="ticket_id" value="{{ $ticketId ?? '' }}" placeholder="VD: 20277"
+                    class="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-sky-500 font-medium">
+            </div>
+            <div class="flex items-end space-x-2">
+                <button type="submit" class="flex-1 bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold px-3 py-2 rounded-lg transition-colors shadow-xs">
+                    <i class="fa-solid fa-filter mr-1"></i> Lọc
+                </button>
+                <a href="{{ route('admin.outbound.groups') }}" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg border border-slate-200 transition-colors">
+                    Đặt lại
+                </a>
+            </div>
+        </form>
+    </div>
+
     @php
         $kinds = [
             'permanent' => ['label' => \App\Support\AdminLabels::ERROR_KINDS['permanent'], 'class' => 'bg-rose-50 border-rose-200 text-rose-700', 'hint' => 'Freshdesk từ chối hẳn, không tự hết. Chạy lại chỉ có ích sau khi sửa nguyên nhân.'],
@@ -25,7 +43,7 @@
                     <th class="px-4 py-3">Loại lệnh</th>
                     <th class="px-4 py-3 whitespace-nowrap">Loại lỗi</th>
                     <th class="px-4 py-3 whitespace-nowrap">Số ticket</th>
-                    <th class="px-4 py-3">Ví dụ ticket</th>
+                    <th class="px-4 py-3">Ticket</th>
                     <th class="px-4 py-3 whitespace-nowrap">Lần gần nhất</th>
                     <th class="px-4 py-3"></th>
                 </tr>
@@ -40,10 +58,28 @@
                             <span title="{{ $kind['hint'] }}" class="inline-flex items-center rounded-full border font-semibold px-2.5 py-0.5 {{ $kind['class'] }}">{{ $kind['label'] }}</span>
                         </td>
                         <td class="px-4 py-3 font-mono font-semibold text-slate-900">{{ $group['ticket_count'] }}</td>
-                        <td class="px-4 py-3 font-mono text-slate-600">
-                            @foreach($group['sample_tickets'] as $sampleId)
-                                <a href="{{ route('admin.outbound.index', ['state' => 'failed', 'ticket_id' => $sampleId]) }}" class="text-sky-600 hover:underline">{{ $sampleId }}</a>@if(! $loop->last), @endif
+                        @php
+                            $allTickets = $group['ticket_ids'] ?? $group['sample_tickets'];
+                            $visibleTickets = array_slice($allTickets, 0, 10);
+                            $extraTickets = array_slice($allTickets, 10);
+                        @endphp
+                        <td class="px-4 py-3 font-mono text-slate-600 max-w-xs">
+                            @foreach($visibleTickets as $sampleId)
+                                <a href="{{ route('admin.outbound.index', ['state' => 'failed', 'ticket_id' => $sampleId]) }}"
+                                    class="{{ ($ticketId ?? null) === (int) $sampleId ? 'bg-sky-100 text-sky-800 font-bold px-1.5 py-0.5 rounded' : 'text-sky-600' }} hover:underline">{{ $sampleId }}</a>@if(! $loop->last || count($extraTickets) > 0), @endif
                             @endforeach
+                            @if(count($extraTickets) > 0)
+                                <span class="hidden" data-extra-tickets>
+                                    @foreach($extraTickets as $sampleId)
+                                        <a href="{{ route('admin.outbound.index', ['state' => 'failed', 'ticket_id' => $sampleId]) }}"
+                                            class="text-sky-600 hover:underline">{{ $sampleId }}</a>@if(! $loop->last), @endif
+                                    @endforeach
+                                </span>
+                                <button type="button" onclick="const extra = this.previousElementSibling; const open = extra.classList.toggle('hidden') === false; this.textContent = open ? 'Thu gọn' : '+{{ count($extraTickets) }} khác';"
+                                    class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-sans text-[11px] font-semibold">
+                                    +{{ count($extraTickets) }} khác
+                                </button>
+                            @endif
                         </td>
                         <td class="px-4 py-3 whitespace-nowrap text-slate-600">{{ $group['latest_at']?->timezone('Asia/Ho_Chi_Minh')->format('H:i d/m/Y') }}</td>
                         <td class="px-4 py-3 text-right whitespace-nowrap">

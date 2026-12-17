@@ -200,4 +200,44 @@ class AdminPipelineTicketFilterTest extends TestCase
             ->assertSee('Đang chờ thử lại')
             ->assertSee('Hoàn tất');
     }
+
+    public function test_error_groups_page_shows_all_tickets_and_filters_by_ticket_id(): void
+    {
+        foreach ([20277, 20247, 99001, 99002, 99005, 99006] as $id) {
+            $this->createOperation($id, 'failed', "Freshdesk sync failed for ticket {$id} (reason: ticket_not_found_or_no_access, status=404)");
+        }
+        $this->createOperation(20299, 'failed', 'Freshdesk sync failed for ticket 20299 (reason: server_error, status=500): boom');
+
+        $all = $this->actingAsAdmin()->get('/admin/outbound-operations/error-groups');
+        $all->assertOk()
+            ->assertDontSee('Ví dụ ticket')
+            ->assertSee('99006')
+            ->assertSee('20277')
+            ->assertSee('20299');
+
+        $filtered = $this->actingAsAdmin()->get('/admin/outbound-operations/error-groups?ticket_id=99006');
+        $filtered->assertOk()
+            ->assertSee('99006')
+            ->assertSee('20277')
+            ->assertDontSee('20299');
+    }
+
+    public function test_suspended_tickets_page_filters_by_ticket_id(): void
+    {
+        foreach ([19990, 19991] as $id) {
+            $this->createTicket($id);
+            TicketSyncSuspension::create([
+                'ticket_id' => $id,
+                'reason' => "Stopped {$id}",
+                'http_status' => 404,
+                'suspended_by' => 'admin',
+                'suspended_at' => now(),
+            ]);
+        }
+
+        $response = $this->actingAsAdmin()->get('/admin/ticket-sync-suspensions?ticket_id=19990');
+        $response->assertOk()
+            ->assertSee('Stopped 19990')
+            ->assertDontSee('Stopped 19991');
+    }
 }

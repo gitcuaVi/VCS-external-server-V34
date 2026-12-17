@@ -82,7 +82,12 @@ class OutboundOperationController extends Controller
 
     public function errorGroups(Request $request): View
     {
-        $groups = $this->monitor->errorGroups();
+        $filters = $request->validate([
+            'ticket_id' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $ticketId = isset($filters['ticket_id']) ? (int) $filters['ticket_id'] : null;
+
+        $groups = $this->monitor->errorGroups($ticketId);
         $page = max(1, (int) $request->query('page', 1));
 
         return view('admin.outbound_error_groups', [
@@ -93,6 +98,7 @@ class OutboundOperationController extends Controller
                 $page,
                 ['path' => $request->url(), 'query' => $request->query()]
             ),
+            'ticketId' => $ticketId,
             'scanLimit' => OutboundMonitorService::GROUP_SCAN_LIMIT,
             'bulkLimit' => OutboundMonitorService::BULK_RETRY_LIMIT,
         ]);
