@@ -156,21 +156,20 @@ class PipelineController extends Controller
                 TicketEvent::STATUS_PENDING,
                 TicketEvent::STATUS_QUEUED,
                 TicketEvent::STATUS_PROCESSING,
+                TicketEvent::STATUS_FAILED,
             ])
             ->selectRaw('status, COUNT(*) AS aggregate')
             ->groupBy('status')
             ->pluck('aggregate', 'status');
 
-        $isBlocked = TicketEvent::query()
-            ->where('ticket_id', $ticketId)
-            ->where('status', TicketEvent::STATUS_FAILED)
-            ->exists();
+        $failedCount = (int) ($byStatus[TicketEvent::STATUS_FAILED] ?? 0);
 
         return [
             'pending' => (int) ($byStatus[TicketEvent::STATUS_PENDING] ?? 0),
             'queued' => (int) ($byStatus[TicketEvent::STATUS_QUEUED] ?? 0),
             'processing' => (int) ($byStatus[TicketEvent::STATUS_PROCESSING] ?? 0),
-            'blocked' => $isBlocked ? 1 : 0,
+            'failed' => $failedCount,
+            'blocked' => $failedCount > 0 ? 1 : 0,
         ];
     }
 

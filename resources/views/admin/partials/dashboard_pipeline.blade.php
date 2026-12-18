@@ -19,7 +19,7 @@
             @include('admin.partials.flow_cell', ['label' => '1. Chờ xử lý', 'value' => $logicCounts['pending'], 'tone' => 'slate', 'hint' => 'Sự kiện đã lưu, chưa đưa vào hàng đợi tính SLA', 'modal' => $m('logic:pending')])
             @include('admin.partials.flow_cell', ['label' => '2. Trong hàng đợi', 'value' => $logicCounts['queued'], 'tone' => 'sky', 'hint' => 'Sự kiện đang chờ được tính SLA', 'modal' => $m('logic:queued')])
             @include('admin.partials.flow_cell', ['label' => '3. Đang tính', 'value' => $logicCounts['processing'], 'tone' => 'amber', 'hint' => 'Hệ thống đang tính SLA cho sự kiện', 'modal' => $m('logic:processing')])
-            @include('admin.partials.flow_cell', ['label' => '4. Sự kiện lỗi', 'value' => $logicCounts['failed'], 'tone' => 'rose', 'hint' => 'Sự kiện lỗi sau 4 lần thử', 'modal' => $m('logic:blocked')])
+            @include('admin.partials.flow_cell', ['label' => '4. Sự kiện lỗi', 'value' => $logicCounts['failed'], 'tone' => 'rose', 'hint' => 'Sự kiện lỗi sau 4 lần thử', 'modal' => $m('logic:failed')])
             @include('admin.partials.flow_cell', ['label' => '5. Ticket bị chặn', 'value' => $logicCounts['blocked_tickets'], 'tone' => 'rose', 'hint' => 'Ticket ngừng tính SLA vì có sự kiện lỗi', 'modal' => $m('logic:blocked')])
         </div>
     </div>

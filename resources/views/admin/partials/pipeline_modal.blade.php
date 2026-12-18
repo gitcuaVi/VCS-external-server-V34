@@ -111,7 +111,8 @@
                 { id: 'pending', label: '1. Chờ xử lý', color: 'bg-slate-400', count: {{ $logicCounts['pending'] }} },
                 { id: 'queued', label: '2. Trong hàng đợi', color: 'bg-sky-500', count: {{ $logicCounts['queued'] }} },
                 { id: 'processing', label: '3. Đang tính', color: 'bg-amber-500', count: {{ $logicCounts['processing'] }} },
-                { id: 'blocked', label: '4. Ticket bị chặn', color: 'bg-rose-500', count: {{ $logicCounts['blocked_tickets'] }} },
+                { id: 'failed', label: '4. Sự kiện lỗi', color: 'bg-rose-500', count: {{ $logicCounts['failed'] }} },
+                { id: 'blocked', label: '5. Ticket bị chặn', color: 'bg-rose-600', count: {{ $logicCounts['blocked_tickets'] }} },
             ],
         },
         outbound: {
