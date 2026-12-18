@@ -31,12 +31,16 @@ class PipelineRowPresenter
             'Thời điểm sự kiện' => $this->time($event->event_timestamp),
         ];
 
+        $isFailed = $event->status === TicketEvent::STATUS_FAILED;
+
         return [
             'key' => 'event-'.$event->getKey(),
             'ticket_id' => (int) $event->ticket_id,
             'title' => AdminLabels::event($event->event_type),
-            'subtitle' => 'Nhận lúc '.$this->time($event->received_at),
-            'badge' => $this->badge(AdminLabels::eventState($event->status), 'slate'),
+            'subtitle' => $isFailed && $event->last_error
+                ? Str::limit((string) $event->last_error, 70)
+                : 'Nhận lúc '.$this->time($event->received_at),
+            'badge' => $this->badge(AdminLabels::eventState($event->status), $isFailed ? 'rose' : 'slate'),
             'detail' => $this->detail($detail, $event->last_error),
             'actions' => [],
         ];

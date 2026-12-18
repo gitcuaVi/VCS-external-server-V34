@@ -109,8 +109,17 @@ class AdminPipelineTicketFilterTest extends TestCase
                 'pending' => 1,
                 'queued' => 0,
                 'processing' => 0,
+                'failed' => 2,
                 'blocked' => 1,
             ]);
+
+        $failedResponse = $this->actingAsAdmin()
+            ->getJson('/admin/pipeline/logic/failed?ticket_id=19895');
+
+        $failedResponse->assertOk()
+            ->assertJsonPath('total', 2)
+            ->assertJsonPath('items.0.ticket_id', 19895)
+            ->assertJsonPath('items.0.badge.tone', 'rose');
 
         $blockedResponse = $this->actingAsAdmin()
             ->getJson('/admin/pipeline/logic/blocked?ticket_id=19895');
