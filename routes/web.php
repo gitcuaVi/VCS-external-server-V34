@@ -12,9 +12,8 @@ use App\Http\Controllers\Admin\SystemSettingsController;
 use App\Http\Controllers\Admin\TicketSyncSuspensionController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return view('welcome');
-});
+// No landing page: the framework's default one exposes its version.
+Route::redirect('/', '/admin/login');
 
 /*
 |--------------------------------------------------------------------------

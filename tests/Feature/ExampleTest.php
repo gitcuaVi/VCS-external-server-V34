@@ -7,13 +7,19 @@ use Tests\TestCase;
 
 class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     */
-    public function test_the_application_returns_a_successful_response(): void
+    public function test_root_redirects_to_admin_login(): void
     {
-        $response = $this->get('/');
+        $this->get('/')->assertRedirect(route('admin.login'));
+    }
 
-        $response->assertStatus(200);
+    public function test_public_pages_do_not_expose_the_framework_version(): void
+    {
+        config(['app.debug' => false]);
+
+        foreach (['/', '/admin/login', '/up', '/khong-ton-tai'] as $path) {
+            $this->get($path)
+                ->assertDontSee(app()->version())
+                ->assertDontSee('laravel.com');
+        }
     }
 }
